@@ -20,3 +20,9 @@ Replit's ID token may not contain the complete email profile. When the token lac
 **Why:** Rejecting solely from incomplete ID-token claims causes valid Replit callbacks to be recorded as `IDENTITY_NOT_VERIFIED`.
 
 **How to apply:** Trust email only after the signed Replit OIDC callback succeeds. Require a non-empty email, reject explicit false verification and subject/email conflicts, and never infer organisation authorization from OIDC claims.
+
+When a verified Replit callback presents a subject already linked locally, that subject is authoritative even if the account email changed. When the subject is new but the verified email matches an existing local user, replace any stale Replit link on that same user; never create a second business profile.
+
+**Why:** Replit subjects can differ from stale development or previous identity links, and rejecting that mismatch permanently locks the legitimate owner out despite a verified matching email.
+
+**How to apply:** Check subject first, then verified normalized email. Re-link only the matched local user's Replit identity; preserve its AgriConnect ID, roles, memberships, profile, cart, and entitlements.

@@ -103,32 +103,36 @@ async function resolveUser(claims: ReplitClaims, role: "buyer" | "farmer") {
   if (!replitId || !email || !isVerifiedEmailClaim(claims.email_verified)) return null;
 
   let user = await authStorage.getUserByReplitId(replitId);
-  if (user && user.email?.toLowerCase() !== email) return null;
+  if (user) {
+    // The Replit subject is the stable identity. A user may legitimately
+    // change their Replit email, so an old local email must not lock them out.
+    return user;
+  }
 
-  if (!user) {
-    user = await authStorage.getUserByEmail(email);
-    if (user) {
-      if (user.replitId && user.replitId !== replitId) return null;
-      user = await authStorage.linkReplitIdentity(user.id, replitId);
-    } else {
-      const firstName = stringClaim(claims.given_name);
-      const lastName = stringClaim(claims.family_name);
-      const claimName = stringClaim(claims.name);
-      const name = claimName || [firstName, lastName].filter(Boolean).join(" ") || email.split("@")[0];
-      user = await authStorage.createUser({
-        replitId,
-        email,
-        authMethod: "replit",
-        name,
-        firstName: firstName ?? name.split(" ")[0],
-        lastName: lastName ?? (name.split(" ").slice(1).join(" ") || null),
-        profileImageUrl: stringClaim(claims.picture),
-        role,
-        sellerEnabled: role === "farmer",
-        profileComplete: false,
-        emailVerifiedAt: new Date(),
-      });
+  user = await authStorage.getUserByEmail(email);
+  if (user) {
+    if (user.replitId && user.replitId !== replitId) {
+      console.warn("[replit-auth] Replacing stale identity link for verified email");
     }
+    user = await authStorage.linkReplitIdentity(user.id, replitId);
+  } else {
+    const firstName = stringClaim(claims.given_name);
+    const lastName = stringClaim(claims.family_name);
+    const claimName = stringClaim(claims.name);
+    const name = claimName || [firstName, lastName].filter(Boolean).join(" ") || email.split("@")[0];
+    user = await authStorage.createUser({
+      replitId,
+      email,
+      authMethod: "replit",
+      name,
+      firstName: firstName ?? name.split(" ")[0],
+      lastName: lastName ?? (name.split(" ").slice(1).join(" ") || null),
+      profileImageUrl: stringClaim(claims.picture),
+      role,
+      sellerEnabled: role === "farmer",
+      profileComplete: false,
+      emailVerifiedAt: new Date(),
+    });
   }
   return user;
 }
