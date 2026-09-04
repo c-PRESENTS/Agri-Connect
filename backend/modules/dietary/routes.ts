@@ -16,11 +16,23 @@ export interface DietaryProductItem {
   availableForCart?: boolean;
 }
 
-async function addDietaryProductsToCart(userId: string, productIds: string[], sellerId: string) {
+async function addDietaryProductsToCart(
+  userId: string,
+  productIds: string[],
+  sellerId: string,
+  requiredSubcategory?: string,
+) {
   const addedProductIds: string[] = [];
   const unavailableItems: { productId: string; reason: string }[] = [];
+  const requestedQuantities = new Map<string, number>();
+  for (const productId of productIds.filter(Boolean)) {
+    requestedQuantities.set(productId, (requestedQuantities.get(productId) ?? 0) + 1);
+  }
+  const originalCart = await storage.getCart(userId);
+  const originalByProduct = new Map(originalCart.map((item) => [item.productId, item]));
+  const validatedProducts = new Map<string, Awaited<ReturnType<typeof storage.getProduct>>>();
 
-  for (const productId of Array.from(new Set(productIds.filter(Boolean)))) {
+  for (const [productId, quantity] of Array.from(requestedQuantities.entries())) {
     const product = await storage.getProduct(productId);
     if (!product) {
       unavailableItems.push({ productId, reason: "Product not found" });
@@ -38,14 +50,65 @@ async function addDietaryProductsToCart(userId: string, productIds: string[], se
       unavailableItems.push({ productId, reason: "Product currency is not supported by checkout" });
       continue;
     }
-
-    try {
-      const cartItem = await storage.addToCart(userId, product.id, 1);
-      audit({ action: "cart.item_added", actorId: userId, targetType: "cart", targetId: cartItem.id });
-      addedProductIds.push(product.id);
-    } catch (error: any) {
-      unavailableItems.push({ productId, reason: error?.message || "Could not add product" });
+    if (
+      requiredSubcategory &&
+      (product.categoryId !== "dietary" || product.subcategoryId !== requiredSubcategory)
+    ) {
+      unavailableItems.push({ productId, reason: "Product is not part of the selected dietary plan" });
+      continue;
     }
+    const existingQuantity = originalByProduct.get(productId)?.quantity ?? 0;
+    if (existingQuantity + quantity > product.stock) {
+      unavailableItems.push({
+        productId,
+        reason: `Only ${product.stock} ${product.unit} available for ${product.name}`,
+      });
+      continue;
+    }
+    validatedProducts.set(productId, product);
+  }
+
+  // A plan or meal bundle is an all-or-nothing purchase. Never mutate the cart
+  // when any requested ingredient is invalid or short on stock.
+  if (unavailableItems.length > 0) {
+    return { addedProductIds, unavailableItems };
+  }
+
+  const appliedProductIds: string[] = [];
+  try {
+    for (const [productId, quantity] of Array.from(requestedQuantities.entries())) {
+      const product = validatedProducts.get(productId);
+      if (!product) continue;
+      const cartItem = await storage.addToCart(userId, product.id, quantity);
+      audit({ action: "cart.item_added", actorId: userId, targetType: "cart", targetId: cartItem.id });
+      appliedProductIds.push(product.id);
+      for (let count = 0; count < quantity; count += 1) addedProductIds.push(product.id);
+    }
+  } catch (error: any) {
+    // Restore the exact pre-operation quantities if a concurrent stock/cart
+    // change causes a failure after validation.
+    try {
+      const currentCart = await storage.getCart(userId);
+      for (const productId of appliedProductIds) {
+        const currentItem = currentCart.find((item) => item.productId === productId);
+        if (!currentItem) continue;
+        const originalItem = originalByProduct.get(productId);
+        if (originalItem) {
+          await storage.updateCartItem(userId, currentItem.id, originalItem.quantity);
+        } else {
+          await storage.removeFromCart(userId, currentItem.id);
+        }
+      }
+    } catch (rollbackError) {
+      console.error("Failed to roll back dietary cart operation:", rollbackError);
+    }
+    return {
+      addedProductIds: [],
+      unavailableItems: [{
+        productId: appliedProductIds.at(-1) ?? "dietary-plan",
+        reason: error?.message || "Could not add the complete bundle",
+      }],
+    };
   }
 
   return { addedProductIds, unavailableItems };
@@ -340,7 +403,190 @@ const SUBCATEGORY_PLAN_TEMPLATES: Record<string, {
       cholesterol: "420mg",
     },
   },
+  vegan: {
+    title: "Plant-Powered Vegan Day Plan",
+    totalCalories: 2210,
+    meals: [
+      {
+        id: "meal-vegan-1",
+        time: "7:30 AM",
+        mealType: "BREAKFAST",
+        title: "Berry Chia Overnight Oats",
+        calories: 510,
+        image: "https://images.unsplash.com/photo-1517673132405-a56a62b18caf?w=400&auto=format&fit=crop&q=80",
+        iconType: "sun",
+        nutrition: { protein: 18, fat: 16, carbs: 72, fibre: 14, netCarbs: 58 },
+        items: [
+          { name: "Gluten-Free Oats", qty: 90, unit: "g", fallbackPrice: 1.10 },
+          { name: "Chia Seeds", qty: 25, unit: "g", fallbackPrice: 0.85 },
+          { name: "Almond Milk", qty: 250, unit: "ml", fallbackPrice: 0.60 },
+          { name: "Mixed Berries", qty: 120, unit: "g", fallbackPrice: 1.80 },
+        ],
+      },
+      {
+        id: "meal-vegan-2",
+        time: "10:30 AM",
+        mealType: "MORNING SNACK",
+        title: "Kiwi, Almond & Spinach Smoothie",
+        calories: 260,
+        image: "https://images.unsplash.com/photo-1553530666-ba11a7da3888?w=400&auto=format&fit=crop&q=80",
+        iconType: "snack",
+        nutrition: { protein: 9, fat: 11, carbs: 34, fibre: 8, netCarbs: 26 },
+        items: [
+          { name: "Kiwi", qty: 2, unit: "pcs", fallbackPrice: 0.80 },
+          { name: "Raw Almonds", qty: 20, unit: "g", fallbackPrice: 1.10 },
+          { name: "Baby Spinach", qty: 60, unit: "g", fallbackPrice: 0.75 },
+        ],
+      },
+      {
+        id: "meal-vegan-3",
+        time: "1:00 PM",
+        mealType: "LUNCH",
+        title: "Roasted Chickpea Quinoa Bowl",
+        calories: 640,
+        image: "https://images.unsplash.com/photo-1547592180-85f173990554?w=400&auto=format&fit=crop&q=80",
+        iconType: "lunch",
+        nutrition: { protein: 27, fat: 19, carbs: 88, fibre: 18, netCarbs: 70 },
+        items: [
+          { name: "Chickpeas", qty: 180, unit: "g", fallbackPrice: 1.30 },
+          { name: "Quinoa", qty: 100, unit: "g", fallbackPrice: 1.60 },
+          { name: "Mixed Leaf Greens", qty: 100, unit: "g", fallbackPrice: 1.10 },
+          { name: "Olive Oil (Extra Virgin)", qty: 15, unit: "ml", fallbackPrice: 0.40 },
+        ],
+      },
+      {
+        id: "meal-vegan-4",
+        time: "7:00 PM",
+        mealType: "DINNER",
+        title: "Lentil, Tofu & Garden Vegetable Curry",
+        calories: 800,
+        image: "https://images.unsplash.com/photo-1601050690597-df0568f70950?w=400&auto=format&fit=crop&q=80",
+        iconType: "moon",
+        nutrition: { protein: 42, fat: 25, carbs: 101, fibre: 25, netCarbs: 76 },
+        items: [
+          { name: "Red Lentils", qty: 180, unit: "g", fallbackPrice: 1.45 },
+          { name: "Organic Tofu", qty: 200, unit: "g", fallbackPrice: 2.40 },
+          { name: "Garden Vegetables", qty: 250, unit: "g", fallbackPrice: 2.10 },
+        ],
+      },
+    ],
+    nutritionDashboard: {
+      calories: { current: 2210, target: 2300, percentage: 96 },
+      protein: { current: 96, target: 90, percentage: 107 },
+      totalCarbs: { current: 295, target: 310, percentage: 95 },
+      netCarbs: { current: 230, target: 250, percentage: 92 },
+      totalFat: { current: 71, target: 75, percentage: 95 },
+      fibre: { current: 65, target: 40, percentage: 163 },
+      waterIntake: { current: 2.8, target: 3.0, percentage: 93, unit: "L" },
+    },
+    macronutrientBreakdown: {
+      protein: { grams: 96, percentage: 18 },
+      fat: { grams: 71, percentage: 29 },
+      carbs: { grams: 295, percentage: 53 },
+    },
+    additionalNutrients: {
+      fibre: "65g",
+      sugar: "42g",
+      sodium: "1,080mg",
+      cholesterol: "0mg",
+    },
+  },
+  diabetic: {
+    title: "Steady Energy Diabetic-Friendly Plan",
+    totalCalories: 1980,
+    meals: [
+      {
+        id: "meal-diabetic-1",
+        time: "7:30 AM",
+        mealType: "BREAKFAST",
+        title: "Spinach Omelette & Avocado",
+        calories: 430,
+        image: "https://images.unsplash.com/photo-1525351484163-7529414344d8?w=400&auto=format&fit=crop&q=80",
+        iconType: "sun",
+        nutrition: { protein: 29, fat: 28, carbs: 16, fibre: 8, netCarbs: 8 },
+        items: [
+          { name: "Farm Fresh Eggs", qty: 3, unit: "pcs", fallbackPrice: 1.20 },
+          { name: "Baby Spinach", qty: 80, unit: "g", fallbackPrice: 0.85 },
+          { name: "Hass Avocado", qty: 1, unit: "pcs", fallbackPrice: 1.40 },
+        ],
+      },
+      {
+        id: "meal-diabetic-2",
+        time: "10:30 AM",
+        mealType: "MORNING SNACK",
+        title: "Greek Yoghurt, Berries & Seeds",
+        calories: 240,
+        image: "https://images.unsplash.com/photo-1488477181946-6428a0291777?w=400&auto=format&fit=crop&q=80",
+        iconType: "snack",
+        nutrition: { protein: 18, fat: 9, carbs: 23, fibre: 6, netCarbs: 17 },
+        items: [
+          { name: "Greek Yoghurt", qty: 180, unit: "g", fallbackPrice: 1.30 },
+          { name: "Mixed Berries", qty: 80, unit: "g", fallbackPrice: 1.20 },
+          { name: "Chia Seeds", qty: 15, unit: "g", fallbackPrice: 0.55 },
+        ],
+      },
+      {
+        id: "meal-diabetic-3",
+        time: "1:00 PM",
+        mealType: "LUNCH",
+        title: "Grilled Chicken & Quinoa Greens",
+        calories: 590,
+        image: "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=400&auto=format&fit=crop&q=80",
+        iconType: "lunch",
+        nutrition: { protein: 52, fat: 18, carbs: 49, fibre: 11, netCarbs: 38 },
+        items: [
+          { name: "Chicken Breast", qty: 220, unit: "g", fallbackPrice: 4.20 },
+          { name: "Quinoa", qty: 80, unit: "g", fallbackPrice: 1.30 },
+          { name: "Mixed Leaf Greens", qty: 120, unit: "g", fallbackPrice: 1.20 },
+        ],
+      },
+      {
+        id: "meal-diabetic-4",
+        time: "7:00 PM",
+        mealType: "DINNER",
+        title: "Baked Salmon & Roasted Vegetables",
+        calories: 720,
+        image: "https://images.unsplash.com/photo-1519708227418-c8fd9a32b7a2?w=400&auto=format&fit=crop&q=80",
+        iconType: "moon",
+        nutrition: { protein: 58, fat: 37, carbs: 35, fibre: 12, netCarbs: 23 },
+        items: [
+          { name: "Atlantic Salmon Fillet", qty: 220, unit: "g", fallbackPrice: 6.20 },
+          { name: "Garden Vegetables", qty: 250, unit: "g", fallbackPrice: 2.10 },
+          { name: "Olive Oil (Extra Virgin)", qty: 10, unit: "ml", fallbackPrice: 0.30 },
+        ],
+      },
+    ],
+    nutritionDashboard: {
+      calories: { current: 1980, target: 2000, percentage: 99 },
+      protein: { current: 157, target: 150, percentage: 105 },
+      totalCarbs: { current: 123, target: 140, percentage: 88 },
+      netCarbs: { current: 86, target: 100, percentage: 86 },
+      totalFat: { current: 92, target: 95, percentage: 97 },
+      fibre: { current: 37, target: 35, percentage: 106 },
+      waterIntake: { current: 2.5, target: 2.5, percentage: 100, unit: "L" },
+    },
+    macronutrientBreakdown: {
+      protein: { grams: 157, percentage: 32 },
+      fat: { grams: 92, percentage: 42 },
+      carbs: { grams: 123, percentage: 26 },
+    },
+    additionalNutrients: {
+      fibre: "37g",
+      sugar: "24g",
+      sodium: "1,120mg",
+      cholesterol: "390mg",
+    },
+  },
 };
+
+const FEATURED_PLAN_IDS = ["keto", "vegan", "high-protein", "diabetic"] as const;
+
+function resolvePlanId(value: unknown): keyof typeof SUBCATEGORY_PLAN_TEMPLATES {
+  const requested = typeof value === "string" ? value : "keto";
+  return Object.prototype.hasOwnProperty.call(SUBCATEGORY_PLAN_TEMPLATES, requested)
+    ? requested
+    : "keto";
+}
 
 export function registerDietaryRoutes(
   app: Express,
@@ -350,11 +596,26 @@ export function registerDietaryRoutes(
     mergeGuestCartIfNeeded(req: Request): Promise<void>;
   },
 ): void {
+  app.get("/api/dietary/plan-options", (_req: Request, res: Response) => {
+    return res.json({
+      plans: FEATURED_PLAN_IDS.map((id) => {
+        const template = SUBCATEGORY_PLAN_TEMPLATES[id];
+        return {
+          id,
+          title: template.title,
+          totalCalories: template.totalCalories,
+          mealCount: template.meals.length,
+          href: `/dietary?subcategory=${encodeURIComponent(id)}`,
+        };
+      }),
+    });
+  });
+
   // Get active dietary plan (supporting subcategory parameter with real database lookups)
   app.get("/api/dietary/plans", async (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "public, max-age=60, stale-while-revalidate=120");
-    const subcat = (req.query.subcategory as string) || "keto";
-    const template = SUBCATEGORY_PLAN_TEMPLATES[subcat] || SUBCATEGORY_PLAN_TEMPLATES.keto;
+    const subcat = resolvePlanId(req.query.subcategory);
+    const template = SUBCATEGORY_PLAN_TEMPLATES[subcat];
 
     try {
       // Resolve the canonical MVP seller by email; never infer ownership from a
@@ -376,10 +637,6 @@ export function registerDietaryRoutes(
       const subcategoryProducts = cartEligibleProducts.filter(
         (product) => product.subcategoryId === subcat,
       );
-      const fallbackProductPool = subcategoryProducts.length > 0
-        ? subcategoryProducts
-        : cartEligibleProducts;
-
       // 2. Determine seller verification and seller-facing statistics from database.
       const verificationCase = await sellerVerificationRepository.getCase(sellerId);
       const verificationExpired = Boolean(
@@ -403,34 +660,28 @@ export function registerDietaryRoutes(
       // 3. Map real database products & calculate prices dynamically
       let totalProductsCost = 0;
 
-      const dynamicMeals: DietaryMeal[] = template.meals.map((meal, mealIndex) => {
+      const dynamicMeals: DietaryMeal[] = template.meals.map((meal) => {
         let mealBundleTotal = 0;
 
-        const dynamicProducts: DietaryProductItem[] = meal.items.map((item, itemIndex) => {
+        const dynamicProducts: DietaryProductItem[] = meal.items.map((item) => {
           // Find matching real product in DB if available
-          const matchedDbProduct = cartEligibleProducts.find(
+          const matchedDbProduct = subcategoryProducts.find(
             (p) => p.name.toLowerCase().includes(item.name.toLowerCase()) ||
                    item.name.toLowerCase().includes(p.name.toLowerCase())
           );
-          const selectedDbProduct = matchedDbProduct ?? (
-            fallbackProductPool.length > 0
-              ? fallbackProductPool[(mealIndex + itemIndex) % fallbackProductPool.length]
-              : undefined
-          );
-
-          const price = selectedDbProduct?.price ?? item.fallbackPrice;
-          const productId = selectedDbProduct?.id ?? `unavailable-${item.name.toLowerCase().replace(/[^a-z0-9]/g, "-")}`;
-          mealBundleTotal += price;
+          const price = matchedDbProduct?.price ?? 0;
+          const productId = matchedDbProduct?.id ?? `unavailable-${item.name.toLowerCase().replace(/[^a-z0-9]/g, "-")}`;
+          if (matchedDbProduct) mealBundleTotal += price;
 
           return {
             id: productId,
-            name: selectedDbProduct?.name ?? item.name,
-            qty: selectedDbProduct ? 1 : item.qty,
-            unit: selectedDbProduct?.unit ?? item.unit,
+            name: matchedDbProduct?.name ?? item.name,
+            qty: matchedDbProduct ? 1 : item.qty,
+            unit: matchedDbProduct?.unit ?? item.unit,
             price: price,
-            formattedPrice: `£${price.toFixed(2)}`,
-            isOrganic: selectedDbProduct?.isOrganic ?? true,
-            availableForCart: Boolean(selectedDbProduct),
+            formattedPrice: matchedDbProduct ? `£${price.toFixed(2)}` : "Unavailable",
+            isOrganic: matchedDbProduct?.isOrganic ?? true,
+            availableForCart: Boolean(matchedDbProduct),
           };
         });
 
@@ -451,7 +702,7 @@ export function registerDietaryRoutes(
         };
       });
 
-      const dietPlanServiceFee = 5.00;
+      const dietPlanServiceFee = 0;
       const totalAmount = Number((totalProductsCost + dietPlanServiceFee).toFixed(2));
 
       // 4. Build response with real DB values
@@ -472,12 +723,17 @@ export function registerDietaryRoutes(
           activeDietPlans: Object.keys(SUBCATEGORY_PLAN_TEMPLATES).length,
           ordersDelivered,
           tags: [
-            subcat === "high-protein" ? "High Protein" : "Keto Nutrition",
-            seller.location ? `📍 ${seller.location}` : "Location not provided",
+            {
+              keto: "Keto Nutrition",
+              vegan: "Plant Based",
+              "high-protein": "High Protein",
+              diabetic: "Diabetic Friendly",
+            }[subcat] ?? "Balanced Nutrition",
+            seller.location || "Location not provided",
             "Farm Fresh Ingredients",
           ],
           bio: `Products in this dietary plan are supplied by ${seller.name || "the verified marketplace seller"}.`,
-          farmerPhoto: seller.avatar || seller.profileImageUrl || fallbackProductPool[0]?.images?.[0] || "",
+          farmerPhoto: seller.avatar || seller.profileImageUrl || subcategoryProducts[0]?.images?.[0] || "",
           storeUrl: `/sellers/${encodeURIComponent(sellerId)}`,
         },
         meals: dynamicMeals,
@@ -545,8 +801,8 @@ export function registerDietaryRoutes(
 
   // Order complete day plan
   app.post("/api/dietary/buy-complete-plan", async (req: Request, res: Response) => {
-    const subcat = (req.body?.subcategory as string) || "keto";
-    const template = SUBCATEGORY_PLAN_TEMPLATES[subcat] || SUBCATEGORY_PLAN_TEMPLATES.keto;
+    const subcat = resolvePlanId(req.body?.subcategory);
+    const template = SUBCATEGORY_PLAN_TEMPLATES[subcat];
 
     try {
       deps.touchGuestSession(req);
@@ -559,23 +815,11 @@ export function registerDietaryRoutes(
       const requestedIds = Array.isArray(req.body?.productIds)
         ? req.body.productIds.filter((id: unknown): id is string => typeof id === "string" && id.length > 0)
         : [];
-      let productIds = requestedIds;
-
-      if (productIds.length === 0) {
-        const subcategoryProducts = await storage.getProducts({
-          categoryId: "dietary",
-          subcategoryId: subcat,
-          inStock: true,
-        });
-        const ownedSubcategoryProducts = subcategoryProducts.filter((product) => product.farmerId === seller.id);
-        const fallbackProducts = ownedSubcategoryProducts.length > 0
-          ? ownedSubcategoryProducts
-          : (await storage.getProducts({ categoryId: "dietary", inStock: true }))
-              .filter((product) => product.farmerId === seller.id);
-        productIds = fallbackProducts.map((product) => product.id);
+      if (requestedIds.length === 0) {
+        return res.status(400).json({ error: "This dietary plan has no purchasable products" });
       }
 
-      const result = await addDietaryProductsToCart(userIdOrSession, productIds, seller.id);
+      const result = await addDietaryProductsToCart(userIdOrSession, requestedIds, seller.id, subcat);
       if (result.addedProductIds.length === 0) {
         return res.status(409).json({
           error: "No products from this plan are currently available",

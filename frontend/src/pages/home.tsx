@@ -36,18 +36,18 @@ function findCategoryForSubcategory(categories: readonly import("@shared/schema"
 }
 
 const DIETARY_CHIPS = [
-  { id: "keto", label: "🥑 Keto" },
-  { id: "vegan", label: "🌱 Vegan" },
-  { id: "high-protein", label: "💪 High Protein" },
-  { id: "gluten-free", label: "🌾 Gluten Free" },
-  { id: "dairy-free", label: "🥛 Dairy Free" },
-  { id: "diabetic-friendly", label: "💉 Diabetic" },
-  { id: "heart-healthy", label: "❤️ Heart Healthy" },
-  { id: "paleo", label: "🦴 Paleo" },
-  { id: "mediterranean", label: "🫒 Mediterranean" },
-  { id: "organic", label: "🌿 Organic" },
-  { id: "ayurvedic", label: "🌺 Ayurvedic" },
-  { id: "baby-nutrition", label: "👶 Baby" },
+  { id: "keto", label: "Keto" },
+  { id: "vegan", label: "Vegan" },
+  { id: "high-protein", label: "High Protein" },
+  { id: "gluten-free", label: "Gluten Free" },
+  { id: "dairy-free", label: "Dairy Free" },
+  { id: "diabetic", label: "Diabetic" },
+  { id: "heart-healthy", label: "Heart Healthy" },
+  { id: "paleo", label: "Paleo" },
+  { id: "mediterranean", label: "Mediterranean" },
+  { id: "organic", label: "Organic" },
+  { id: "ayurvedic", label: "Ayurvedic" },
+  { id: "baby-nutrition", label: "Baby" },
 ];
 
 function DietaryFilterStrip({ active, onChange }: { active: string | null; onChange: (id: string | null) => void }) {

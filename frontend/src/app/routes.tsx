@@ -54,6 +54,7 @@ const AdminProductDetailPage = lazy(() => import("@/pages/admin-product-detail")
 const AdminEmployeeDetailPage = lazy(() => import("@/pages/admin-employee-detail"));
 const AcceptInvitationPage = lazy(() => import("@/pages/accept-invitation"));
 const OrganisationControlCentrePage = lazy(() => import("@/pages/organization-control-centre"));
+const DietaryPage = lazy(() => import("@/pages/dietary"));
 
 function SmartLoginAlias() {
   const search = useSearch();
@@ -98,7 +99,7 @@ export function AppRoutes() {
       </Route>
       <Route path="/my-sites" component={MySitesPage} />
       <Route path="/sites"><Redirect to="/my-sites" /></Route>
-      <Route path="/dietary"><Redirect to="/?category=dietary" /></Route>
+      <Route path="/dietary" component={DietaryPage} />
       <Route path="/profile-completion">
         <ProtectedRoute><ProfileCompletionPage /></ProtectedRoute>
       </Route>

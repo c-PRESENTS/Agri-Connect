@@ -117,11 +117,13 @@ export function DietaryComingSoon({
   subcategoryId,
   activeSection: propSection,
   onSectionChange,
+  standalone = false,
 }: {
   products?: Product[];
   subcategoryId?: string;
   activeSection?: string | null;
   onSectionChange?: (section: string | null) => void;
+  standalone?: boolean;
 }) {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -201,13 +203,11 @@ export function DietaryComingSoon({
       if (!plan) throw new Error("The dietary plan is not available");
       const res = await apiRequest("POST", "/api/dietary/buy-complete-plan", {
         subcategory: effectiveSubcategory,
-        productIds: Array.from(new Set(
-          plan.meals.flatMap((meal) =>
-            meal.products
-              .filter((product) => product.availableForCart === true)
-              .map((product) => product.id),
-          ),
-        )),
+        productIds: plan.meals.flatMap((meal) =>
+          meal.products
+            .filter((product) => product.availableForCart === true)
+            .map((product) => product.id),
+        ),
       });
       return res.json() as Promise<{ addedCount: number; unavailableItems?: unknown[] }>;
     },
@@ -291,11 +291,11 @@ export function DietaryComingSoon({
   }
 
   return (
-    <div className="h-full overflow-y-auto bg-[#f8fafc] dark:bg-background text-slate-900 dark:text-slate-100 pb-20">
+    <div className={`h-full overflow-y-auto bg-[#f8fafc] dark:bg-background text-slate-900 dark:text-slate-100 ${standalone ? "pb-8" : "pb-20"}`}>
       {/* ─── MAIN CONTAINER ─── */}
-      <div className="max-w-[1550px] mx-auto p-4 sm:p-6 space-y-6">
+      <div className={`max-w-[1550px] mx-auto ${standalone ? "p-3 sm:p-4 space-y-3" : "p-4 sm:p-6 space-y-6"}`}>
         {/* ─── 0.5. DIETARY SUB-SECTIONS PILL BAR ─── */}
-        {availableSections.length > 0 && (
+        {!standalone && availableSections.length > 0 && (
           <div className="bg-white dark:bg-card px-4 py-2.5 rounded-2xl border border-slate-200/80 dark:border-border/80 shadow-2xs">
             <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:none">
               <span className="text-[10.5px] font-black uppercase text-slate-400 dark:text-slate-500 tracking-wider shrink-0 mr-1">
@@ -310,7 +310,7 @@ export function DietaryComingSoon({
                   qs.set("category", "dietary");
                   qs.set("subcategory", effectiveSubcategory);
                   qs.delete("section");
-                  setLocation(`/?${qs.toString()}`);
+                  setLocation(`/dietary?${qs.toString()}`);
                   onSectionChange?.(null);
                 }}
                 className={`px-3 py-1 rounded-xl text-xs font-bold transition-all shrink-0 border ${
@@ -339,7 +339,7 @@ export function DietaryComingSoon({
                         qs.set("section", sec.title);
                         onSectionChange?.(sec.title);
                       }
-                      setLocation(`/?${qs.toString()}`);
+                      setLocation(`/dietary?${qs.toString()}`);
                     }}
                     className={`px-3 py-1 rounded-xl text-xs font-bold transition-all shrink-0 border flex items-center gap-1.5 ${
                       isSecActive
@@ -356,7 +356,7 @@ export function DietaryComingSoon({
         )}
 
         {/* ─── 0.6. ACTIVE FOCUSED SECTION SHOWCASE BANNER ─── */}
-        {activeSectionItem && (
+        {!standalone && activeSectionItem && (
           <div className="bg-gradient-to-r from-amber-50 via-amber-100/50 to-emerald-50 dark:from-amber-950/30 dark:via-amber-900/20 dark:to-emerald-950/30 rounded-2xl border-2 border-amber-400/90 p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
@@ -379,7 +379,7 @@ export function DietaryComingSoon({
                 qs.set("category", "dietary");
                 qs.set("subcategory", effectiveSubcategory);
                 qs.delete("section");
-                setLocation(`/?${qs.toString()}`);
+                setLocation(`/dietary?${qs.toString()}`);
                 onSectionChange?.(null);
               }}
               variant="outline"
@@ -391,10 +391,10 @@ export function DietaryComingSoon({
         )}
 
         {/* ─── 1. REAL SELLER / CREATOR PROFILE CARD FROM DATABASE ─── */}
-        <div className="bg-white dark:bg-card rounded-2xl border border-slate-200/80 dark:border-border/80 p-5 shadow-2xs flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
-          <div className="flex items-start gap-4 flex-1">
+        <div className={`bg-white dark:bg-card rounded-2xl border border-slate-200/80 dark:border-border/80 shadow-2xs flex flex-col lg:flex-row items-start lg:items-center justify-between ${standalone ? "p-3 gap-3" : "p-5 gap-6"}`}>
+          <div className={`flex items-start flex-1 ${standalone ? "gap-3" : "gap-4"}`}>
             {/* Logo */}
-            <div className="h-16 w-16 sm:h-20 sm:w-20 rounded-full border border-slate-200 dark:border-border/80 bg-white dark:bg-muted flex flex-col items-center justify-center p-2 text-center shrink-0 shadow-xs">
+            <div className={`${standalone ? "h-16 w-16" : "h-16 w-16 sm:h-20 sm:w-20"} rounded-full border border-slate-200 dark:border-border/80 bg-white dark:bg-muted flex flex-col items-center justify-center p-2 text-center shrink-0 shadow-xs`}>
               <Sprout className="h-6 w-6 text-emerald-600 mb-0.5" />
               <span className="text-[8px] font-black text-emerald-950 dark:text-emerald-300 leading-tight uppercase">
                 {plan.seller.name.slice(0, 12)}
@@ -404,7 +404,7 @@ export function DietaryComingSoon({
             {/* Seller Info */}
             <div className="space-y-1.5 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight">
+                <h1 className={`${standalone ? "text-lg sm:text-xl" : "text-xl sm:text-2xl"} font-black text-slate-900 dark:text-slate-100 tracking-tight`}>
                   {plan.seller.name}
                 </h1>
                 {/* Real database verification badge */}
@@ -444,7 +444,7 @@ export function DietaryComingSoon({
               </div>
 
               {/* Bio */}
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 font-medium max-w-3xl leading-relaxed pt-1">
+              <p className={`${standalone ? "text-xs" : "text-xs sm:text-sm"} text-slate-600 dark:text-slate-300 font-medium max-w-3xl leading-relaxed pt-1`}>
                 {plan.seller.bio}
               </p>
             </div>
@@ -452,7 +452,7 @@ export function DietaryComingSoon({
 
           {/* Right Banner & Action Buttons */}
           <div className="flex flex-col sm:flex-row items-center gap-4 w-full lg:w-auto shrink-0">
-            <div className="relative h-28 w-full sm:w-48 rounded-xl overflow-hidden shadow-xs border border-slate-200">
+            <div className={`relative w-full ${standalone ? "h-20 sm:w-44" : "h-28 sm:w-48"} rounded-xl overflow-hidden shadow-xs border border-slate-200`}>
               <img
                 src={plan.seller.farmerPhoto}
                 alt="Local organic farmer"
@@ -484,13 +484,13 @@ export function DietaryComingSoon({
         </div>
 
         {/* ─── 2. TWO-COLUMN WORKSPACE: LEFT MEAL TIMELINE + RIGHT NUTRITION DASHBOARD ─── */}
-        <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_370px] gap-6 items-start">
+        <div className={`grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_370px] items-start ${standalone ? "gap-3" : "gap-6"}`}>
           {/* ─── LEFT COLUMN: MEAL TIMELINE & PRODUCTS ─── */}
-          <div className="space-y-4">
+          <div className={standalone ? "space-y-2" : "space-y-4"}>
             {/* Header Plan Title & Actions */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-card p-4 rounded-2xl border border-slate-200/80 shadow-2xs">
+            <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-card rounded-2xl border border-slate-200/80 shadow-2xs ${standalone ? "p-2.5" : "p-4"}`}>
               <div className="flex items-center gap-3">
-                <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight">
+                <h2 className={`${standalone ? "text-lg" : "text-xl sm:text-2xl"} font-black text-slate-900 dark:text-slate-100 tracking-tight`}>
                   {plan.title}
                 </h2>
                 <span className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-xs font-black px-2.5 py-0.5 rounded-full">
@@ -521,7 +521,7 @@ export function DietaryComingSoon({
             </div>
 
             {/* ─── 5 MEAL CARDS (REAL DATABASE DATA & CURRENCY) ─── */}
-            <div className="space-y-3.5">
+            <div className={standalone ? "space-y-2" : "space-y-3.5"}>
                 {plan.meals.map((meal: DietaryMealItem) => {
                   const isAdded = addedBundles.has(meal.id);
                   const hasAvailableProducts = meal.products.some((product) => product.availableForCart === true);
@@ -541,15 +541,15 @@ export function DietaryComingSoon({
                 return (
                   <div
                     key={meal.id}
-                    className={`bg-white dark:bg-card rounded-2xl border p-4 sm:p-4.5 shadow-2xs hover:shadow-xs transition-all duration-200 ${
+                    className={`bg-white dark:bg-card rounded-2xl border shadow-2xs hover:shadow-xs transition-all duration-200 ${standalone ? "p-2.5" : "p-4 sm:p-4.5"} ${
                       matchesActiveSection
                         ? "border-amber-500 ring-2 ring-amber-400/60 bg-amber-50/15 dark:bg-amber-950/10"
                         : "border-slate-200/80 dark:border-border/80"
                     }`}
                   >
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 lg:gap-6">
+                    <div className={`flex flex-col lg:flex-row lg:items-center justify-between ${standalone ? "gap-2" : "gap-4 lg:gap-6"}`}>
                       {/* Column 1: Time & Meal Type */}
-                      <div className="w-24 shrink-0 flex flex-col items-center justify-center text-center">
+                      <div className={`${standalone ? "w-16" : "w-24"} shrink-0 flex flex-col items-center justify-center text-center`}>
                         <div className={`h-8 w-8 rounded-full border flex items-center justify-center shadow-2xs ${
                           matchesActiveSection
                             ? "bg-amber-400 border-amber-500 text-amber-950"
@@ -565,17 +565,17 @@ export function DietaryComingSoon({
                         </span>
                         {matchesActiveSection && (
                           <span className="mt-1 bg-amber-400 text-amber-950 text-[8.5px] font-black px-1.5 py-0.2 rounded uppercase tracking-wider">
-                            ★ {activeSectionItem?.title}
+                            {activeSectionItem?.title}
                           </span>
                         )}
                       </div>
 
                       {/* Column 2: Image & Title */}
-                      <div className="w-56 shrink-0 flex items-center gap-3">
+                      <div className={`${standalone ? "w-40 gap-2" : "w-56 gap-3"} shrink-0 flex items-center`}>
                         <img
                           src={meal.image}
                           alt={meal.title}
-                          className="h-16 w-16 sm:h-18 sm:w-18 rounded-2xl object-cover shadow-2xs border border-slate-100 shrink-0"
+                          className={`${standalone ? "h-14 w-14 rounded-xl" : "h-16 w-16 sm:h-18 sm:w-18 rounded-2xl"} object-cover shadow-2xs border border-slate-100 shrink-0`}
                         />
                         <div className="min-w-0">
                           <h3 className="font-black text-sm text-slate-900 dark:text-slate-100 leading-snug">
@@ -588,7 +588,7 @@ export function DietaryComingSoon({
                       </div>
 
                       {/* Column 3: Nutrition (Per Serving) Box */}
-                      <div className="w-72 shrink-0 bg-slate-50/70 dark:bg-muted/30 p-2.5 rounded-2xl border border-slate-100 dark:border-border/40">
+                      <div className={`${standalone ? "w-48 p-2 rounded-xl" : "w-72 p-2.5 rounded-2xl"} shrink-0 bg-slate-50/70 dark:bg-muted/30 border border-slate-100 dark:border-border/40`}>
                         <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider block mb-1">
                           NUTRITION <span className="font-medium text-[9px]">(PER SERVING)</span>
                         </span>
@@ -617,7 +617,7 @@ export function DietaryComingSoon({
                       </div>
 
                       {/* Column 4: Products Included List (Real DB Products) */}
-                      <div className="flex-1 min-w-[200px]">
+                      <div className={`flex-1 ${standalone ? "min-w-[150px]" : "min-w-[200px]"}`}>
                         <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider block mb-1">
                           PRODUCTS INCLUDED
                         </span>
@@ -630,7 +630,9 @@ export function DietaryComingSoon({
                               <div className="flex items-center gap-2 text-slate-400 font-medium shrink-0">
                                 <span>{prod.qty} {prod.unit}</span>
                                 <span className="font-bold text-slate-900 dark:text-slate-100">
-                                  {format(prod.price, { sourceCurrency: "GBP" })}
+                                  {prod.availableForCart
+                                    ? format(prod.price, { sourceCurrency: "GBP" })
+                                    : "Unavailable"}
                                 </span>
                               </div>
                             </div>
@@ -639,13 +641,13 @@ export function DietaryComingSoon({
                       </div>
 
                       {/* Column 5: Add Bundle Button */}
-                      <div className="w-32 shrink-0 flex items-center justify-center">
+                      <div className={`${standalone ? "w-28" : "w-32"} shrink-0 flex items-center justify-center`}>
                         <button
                           type="button"
                           onClick={() => addBundleMutation.mutate(meal)}
                           disabled={addBundleMutation.isPending || isAdded || !hasAvailableProducts}
                           title={hasAvailableProducts ? undefined : "This bundle is currently unavailable"}
-                          className="w-full h-24 rounded-2xl border-2 border-emerald-500/70 bg-emerald-50/40 hover:bg-emerald-100/70 dark:bg-emerald-950/30 dark:hover:bg-emerald-950/60 p-2 flex flex-col items-center justify-center text-center transition-all group shadow-2xs cursor-pointer"
+                          className={`w-full ${standalone ? "h-20 rounded-xl" : "h-24 rounded-2xl"} border-2 border-emerald-500/70 bg-emerald-50/40 hover:bg-emerald-100/70 dark:bg-emerald-950/30 dark:hover:bg-emerald-950/60 p-2 flex flex-col items-center justify-center text-center transition-all group shadow-2xs cursor-pointer`}
                         >
                           <ShoppingCart className="h-4 w-4 text-emerald-800 dark:text-emerald-400 mb-1 group-hover:scale-105 transition-transform" />
                           <span className="text-[11px] font-black text-emerald-900 dark:text-emerald-200 leading-tight">
@@ -974,11 +976,11 @@ export function DietaryComingSoon({
 
               {/* Tag Strip */}
               <div className="flex items-center justify-between text-xs font-bold text-slate-500 bg-slate-50 dark:bg-muted/40 p-2.5 rounded-xl border border-slate-100">
-                <span className="flex items-center gap-1">🍽 {plan.meals.length} Meals</span>
+                <span className="flex items-center gap-1"><Utensils className="h-3 w-3" /> {plan.meals.length} Meals</span>
                 <span className="flex items-center gap-1">
-                  📦 {plan.meals.reduce((acc, m) => acc + m.products.length, 0)} Products
+                  <ShoppingCart className="h-3 w-3" /> {plan.meals.reduce((acc, meal) => acc + meal.products.filter((product) => product.availableForCart).length, 0)} Products
                 </span>
-                <span className="flex items-center gap-1">🛡 100% Farm Fresh</span>
+                <span className="flex items-center gap-1"><ShieldCheck className="h-3 w-3" /> Farm Fresh</span>
               </div>
 
               {/* Price Calculation with Global Currency Context */}
@@ -991,8 +993,10 @@ export function DietaryComingSoon({
                 </div>
                 <div className="flex justify-between">
                   <span>Diet Plan Service Fee</span>
-                  <span className="font-black text-slate-900 dark:text-slate-100">
-                    {format(plan.pricing.dietPlanServiceFee, { sourceCurrency: "GBP" })}
+                  <span className="font-black text-emerald-700">
+                    {plan.pricing.dietPlanServiceFee === 0
+                      ? "FREE"
+                      : format(plan.pricing.dietPlanServiceFee, { sourceCurrency: "GBP" })}
                   </span>
                 </div>
                 <div className="flex justify-between">
