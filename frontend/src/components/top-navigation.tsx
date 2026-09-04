@@ -504,28 +504,17 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
                 <LogIn className="mr-1.5 h-4 w-4" />
                 LOGIN
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setLocation("/admin/sign-in?returnTo=%2Fadmin%2Fcontrol-centre")}
-                className="hidden xl:inline-flex h-10 rounded-xl border-2 border-emerald-700 px-3 font-black tracking-wide text-emerald-800 hover:bg-emerald-50 dark:text-emerald-300"
-                title="Authorised organisation users only"
-                data-testid="button-organisation-login-nav"
-              >
-                <Building2 className="mr-1.5 h-4 w-4" />
-                ORG LOGIN
-              </Button>
             </div>
           ) : canAccessOrgPortal ? (
             <Button
               size="sm"
               onClick={() => setLocation("/admin/control-centre")}
-              className="h-10 rounded-xl bg-gradient-to-r from-lime-400 to-emerald-600 px-3 font-black text-emerald-950 shadow-sm hover:from-lime-300 hover:to-emerald-500"
+              className="h-10 w-10 rounded-xl bg-gradient-to-r from-lime-400 to-emerald-600 p-0 text-emerald-950 shadow-sm hover:from-lime-300 hover:to-emerald-500"
               title="Open Organisation Portal & Control Centre"
+              aria-label="Open Organisation Portal & Control Centre"
               data-testid="button-org-portal"
             >
-              <Building2 className="mr-1.5 h-4 w-4" />
-              <span className="hidden 2xl:inline">ORGANISATION</span>
+              <Building2 className="h-4 w-4" />
             </Button>
           ) : null}
 

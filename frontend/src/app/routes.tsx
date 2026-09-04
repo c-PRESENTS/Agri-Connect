@@ -1,5 +1,5 @@
 import { lazy } from "react";
-import { Redirect, Route, Switch } from "wouter";
+import { Redirect, Route, Switch, useSearch } from "wouter";
 import { ProtectedRoute } from "@/components/protected-route";
 import { StudentAccessRoute } from "@/components/student-access-route";
 import { AdminAccessRoute } from "@/components/admin-access-route";
@@ -45,9 +45,6 @@ const MyProfilePage = lazy(() => import("@/pages/my-profile"));
 const MySitesPage = lazy(() => import("@/pages/my-sites"));
 const ProfileCompletionPage = lazy(() => import("@/pages/profile-completion"));
 const StudentHelpPointPage = lazy(() => import("@/pages/student-help-point"));
-const StudentLoginPage = lazy(() => import("@/pages/student-login"));
-const StudentVerifyEmailPage = lazy(() => import("@/pages/student-verify-email"));
-const StudentConfirmLoginPage = lazy(() => import("@/pages/student-confirm-login"));
 const FulfillmentPage = lazy(() => import("@/pages/fulfillment"));
 const MarketplacePage = lazy(() => import("@/pages/marketplace"));
 const RegionalOrganisationPage = lazy(() => import("@/pages/regional-organisation"));
@@ -56,8 +53,12 @@ const AdminVerificationDetailPage = lazy(() => import("@/pages/admin-verificatio
 const AdminProductDetailPage = lazy(() => import("@/pages/admin-product-detail"));
 const AdminEmployeeDetailPage = lazy(() => import("@/pages/admin-employee-detail"));
 const AcceptInvitationPage = lazy(() => import("@/pages/accept-invitation"));
-const AdminSignInPage = lazy(() => import("@/pages/admin-sign-in"));
 const OrganisationControlCentrePage = lazy(() => import("@/pages/organization-control-centre"));
+
+function SmartLoginAlias() {
+  const search = useSearch();
+  return <Redirect to={`/login${search ? `?${search}` : ""}`} />;
+}
 
 export function AppRoutes() {
   return (
@@ -73,7 +74,7 @@ export function AppRoutes() {
       <Route path="/accept-invitation" component={AcceptInvitationPage} />
       <Route path="/reset-password" component={LoginPage} />
       <Route path="/verify-email" component={LoginPage} />
-      <Route path="/admin/sign-in" component={AdminSignInPage} />
+      <Route path="/admin/sign-in" component={SmartLoginAlias} />
       <Route path="/dashboard">
         <ProtectedRoute><Dashboard /></ProtectedRoute>
       </Route>
@@ -104,9 +105,9 @@ export function AppRoutes() {
       <Route path="/student-help-point">
         <StudentAccessRoute><StudentHelpPointPage /></StudentAccessRoute>
       </Route>
-      <Route path="/student/login" component={StudentLoginPage} />
-      <Route path="/student/verify-email" component={StudentVerifyEmailPage} />
-      <Route path="/student/confirm-login" component={StudentConfirmLoginPage} />
+      <Route path="/student/login" component={SmartLoginAlias} />
+      <Route path="/student/verify-email" component={SmartLoginAlias} />
+      <Route path="/student/confirm-login" component={SmartLoginAlias} />
       <Route path="/student/dashboard"><StudentAccessRoute><StudentHelpPointPage /></StudentAccessRoute></Route>
       <Route path="/student/resources"><StudentAccessRoute><StudentHelpPointPage /></StudentAccessRoute></Route>
       <Route path="/student/support"><StudentAccessRoute><StudentHelpPointPage /></StudentAccessRoute></Route>

@@ -197,7 +197,7 @@ export function registerReplitAuthRoutes(app: Express): void {
           metadata: { provider: "replit" },
         }).catch(() => undefined);
         if (!access.hasAccess) {
-          return res.redirect(`/admin/sign-in?returnTo=${encodeURIComponent(destination)}&error=not-approved`);
+          return res.redirect(`/login?returnTo=${encodeURIComponent(destination)}&error=not-approved`);
         }
       }
       return res.redirect(destination);

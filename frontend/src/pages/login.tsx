@@ -9,6 +9,7 @@ const errorMessages: Record<string, string> = {
   "invalid-sign-in": "Your sign-in session expired. Please start again.",
   "identity-not-verified": "A verified email is required to use AgriConnect.",
   "account-not-active": "This AgriConnect account is not active.",
+  "not-approved": "This account is signed in, but its verified email does not have active Organisation Control Centre access.",
   "sign-in-failed": "We could not complete Replit sign-in. Please try again.",
 };
 
@@ -22,8 +23,8 @@ export default function LoginPage() {
   const signInUrl = `/api/auth/replit/login?returnTo=${encodeURIComponent(returnTo)}&role=${role}`;
 
   useEffect(() => {
-    if (!isLoading && isAuthenticated) setLocation(returnTo);
-  }, [isAuthenticated, isLoading, returnTo, setLocation]);
+    if (!isLoading && isAuthenticated && !error) setLocation(returnTo);
+  }, [error, isAuthenticated, isLoading, returnTo, setLocation]);
 
   return (
     <main className="grid min-h-screen bg-[#f6f8f1] lg:grid-cols-[1.08fr_0.92fr]" data-testid="page-login">
@@ -49,12 +50,12 @@ export default function LoginPage() {
         <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-8 shadow-xl shadow-emerald-950/5">
           <span className="inline-flex rounded-xl bg-emerald-50 p-3 text-emerald-700"><LockKeyhole className="h-5 w-5" /></span>
           <h2 className="mt-5 text-3xl font-black tracking-tight">Welcome to AgriConnect</h2>
-          <p className="mt-2 text-sm leading-6 text-slate-500">Replit securely manages your sign-in. Existing AgriConnect data is linked by your verified email.</p>
+          <p className="mt-2 text-sm leading-6 text-slate-500">One secure sign-in for buyers, sellers, students, employees and organisation owners. Access is recognised automatically from your verified email.</p>
           {error && <p className="mt-5 rounded-xl bg-rose-50 p-3 text-sm font-semibold text-rose-700">{error}</p>}
           <a data-testid="login-btn" href={signInUrl} className="mt-7 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#173f35] text-sm font-black text-white hover:bg-[#255c4c]">
             Continue with Replit <ArrowRight className="h-4 w-4" />
           </a>
-          <p className="mt-5 text-center text-xs leading-5 text-slate-500">New users can choose and complete their marketplace profile after sign-in. Organisation permissions cannot be self-assigned.</p>
+          <p className="mt-5 text-center text-xs leading-5 text-slate-500">Organisation and student controls appear automatically only when your verified email has already been approved.</p>
         </div>
       </section>
     </main>
