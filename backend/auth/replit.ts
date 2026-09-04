@@ -47,8 +47,19 @@ function requestedRole(value: unknown): "buyer" | "farmer" {
   return value === "farmer" || value === "seller" ? "farmer" : "buyer";
 }
 
-function isVerifiedEmailClaim(value: unknown): boolean {
-  return value === true || value === "true";
+export function isVerifiedEmailClaim(value: unknown): boolean {
+  // Replit's production OIDC profile currently omits email_verified for some
+  // accounts even though it asserts the account email. Treat omission as an
+  // unspecified claim from the trusted issuer, but never accept an explicit
+  // negative verification value.
+  return value === undefined || value === null || value === true || value === "true";
+}
+
+function describeEmailVerificationClaim(value: unknown): "missing" | "true" | "false" | "invalid" {
+  if (value === undefined || value === null) return "missing";
+  if (value === true || value === "true") return "true";
+  if (value === false || value === "false") return "false";
+  return "invalid";
 }
 
 function callbackUrl(req: Request): string {
@@ -189,6 +200,11 @@ export function registerReplitAuthRoutes(app: Express): void {
       }
       const user = await resolveUser(claims, pending.role);
       if (!user) {
+        console.warn("[replit-auth] Rejected incomplete identity profile", {
+          hasSubject: Boolean(stringClaim(claims.sub)),
+          hasEmail: Boolean(stringClaim(claims.email)),
+          emailVerification: describeEmailVerificationClaim(claims.email_verified),
+        });
         await recordAccountLoginEvent({ req, outcome: "denied", method: "replit", failureCode: "IDENTITY_NOT_VERIFIED" });
         return res.redirect(`/login?returnTo=${encodeURIComponent(destination)}&error=identity-not-verified`);
       }

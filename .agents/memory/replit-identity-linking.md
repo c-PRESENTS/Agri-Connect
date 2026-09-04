@@ -15,8 +15,8 @@ Use one smart login page for every account type and route all legacy sign-in URL
 
 **How to apply:** Preserve return destinations through the unified login route, but never hardcode authorised emails in the frontend or infer organisation access from email domains.
 
-Replit's ID token may not contain the complete verified-email profile. When the token lacks the email or verification claim, retrieve the profile from Replit's OIDC UserInfo endpoint using the access token, then apply the same verified-email requirement.
+Replit's ID token may not contain the complete email profile. When the token lacks the email or verification claim, retrieve the profile from Replit's OIDC UserInfo endpoint using the access token. Replit may omit `email_verified` there too; accept omission from the verified Replit issuer, but reject an explicit false value.
 
 **Why:** Rejecting solely from incomplete ID-token claims causes valid Replit callbacks to be recorded as `IDENTITY_NOT_VERIFIED`.
 
-**How to apply:** Trust only verified claims returned by the configured Replit OIDC issuer; do not accept a missing verification claim or bypass local identity-link conflict checks.
+**How to apply:** Trust email only after the signed Replit OIDC callback succeeds. Require a non-empty email, reject explicit false verification and subject/email conflicts, and never infer organisation authorization from OIDC claims.
