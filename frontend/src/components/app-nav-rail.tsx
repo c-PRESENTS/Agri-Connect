@@ -209,16 +209,25 @@ export function AppNavRail() {
               <div className="flex items-center justify-between gap-2.5">
                 <button
                   type="button"
+                  onClick={() => handleItemClick(COLLAPSED_RAIL_ITEMS[0])}
+                  className="shrink-0 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  title="Go to AgriConnect home"
+                  aria-label="Go to AgriConnect home"
+                  data-testid="link-nav-rail-home"
+                >
+                  <AgriConnectLogo className="h-10 w-10 rounded-xl bg-gradient-to-br from-emerald-500 to-green-600 shadow-sm transition-transform hover:scale-105" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     setExpanded(false);
                     window.dispatchEvent(new Event("agri-subcategory-close"));
                   }}
-                  className="flex items-center gap-2.5 min-w-0 flex-1 hover:opacity-90 transition-all text-left cursor-pointer group rounded-xl p-1 -m-1 hover:bg-slate-100/80 dark:hover:bg-card/60"
+                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl p-1 text-left transition-all hover:bg-slate-100/80 hover:opacity-90 dark:hover:bg-card/60"
                   title="Collapse sidebar (Ctrl+B)"
                   aria-label="Collapse sidebar"
                   data-testid="button-nav-rail-collapse"
                 >
-                  <AgriConnectLogo className="h-10 w-10 rounded-xl bg-gradient-to-br from-emerald-500 to-green-600 shrink-0 shadow-sm group-hover:scale-105 transition-transform" />
                   <div className="min-w-0 flex-1 flex items-center justify-between">
                     <div className="min-w-0 flex-1">
                       <h1 className="font-black text-[17px] leading-tight tracking-tight text-slate-900 dark:text-slate-100">

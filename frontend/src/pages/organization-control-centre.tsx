@@ -338,7 +338,7 @@ export default function OrganisationControlCentrePage({ defaultSection = "overvi
           superAdmin={superAdmin}
           collapsed={sidebarCollapsed}
           onNavigate={navigate}
-          onHome={() => navigate("overview")}
+          onHome={() => setLocation("/")}
           onClose={() => setMobileNavOpen(false)}
           onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
         />
