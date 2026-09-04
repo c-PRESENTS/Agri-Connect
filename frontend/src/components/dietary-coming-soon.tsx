@@ -30,6 +30,7 @@ import { useCurrency } from "@/contexts/currency-context";
 import { apiRequest } from "@/lib/queryClient";
 import type { Product } from "@shared/schema";
 import { getSubSubcategories, type SubSubItem } from "@/lib/sub-subcategories";
+import { DietaryReferencePlan } from "@/components/dietary-reference-plan";
 
 export interface DietaryProductItem {
   id: string;
@@ -287,6 +288,25 @@ export function DietaryComingSoon({
           </p>
         </div>
       </div>
+    );
+  }
+
+  if (standalone) {
+    return (
+      <DietaryReferencePlan
+        plan={plan}
+        formatPrice={(value) => format(value, { sourceCurrency: "GBP" })}
+        isFollowing={isFollowing}
+        addedBundles={addedBundles}
+        bundlePending={addBundleMutation.isPending}
+        planPending={buyCompletePlanMutation.isPending}
+        onFollow={() => setIsFollowing((value) => !value)}
+        onViewStore={() => setLocation(plan.seller.storeUrl || `/sellers/${encodeURIComponent(plan.seller.id)}`)}
+        onShare={handleShare}
+        onDownload={handleDownload}
+        onAddBundle={(meal) => addBundleMutation.mutate(meal)}
+        onBuyPlan={() => buyCompletePlanMutation.mutate()}
+      />
     );
   }
 

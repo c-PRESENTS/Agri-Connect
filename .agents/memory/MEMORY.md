@@ -1,3 +1,3 @@
 - [Schema setup](schema-setup.md) — A fresh development database needs both current Drizzle tables and selected legacy core migrations; avoid blindly replaying overlapping SQL.
 - [Replit identity linking](replit-identity-linking.md) — Link verified Replit emails to existing local users; never replace business-profile IDs or derive application roles from OIDC claims.
-- [Dietary plan integrity](dietary-plan-integrity.md) — Keep diet compatibility strict and complete-plan checkout all-or-nothing; displayed prices must match exact cart quantities.
+- [Dietary plan integrity](dietary-plan-integrity.md) — Preserve strict diet/cart integrity and validate Dietary UI against its supplied reference rather than approximating it.
