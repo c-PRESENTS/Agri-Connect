@@ -3,7 +3,6 @@ import { useLocation } from "wouter";
 import { 
   User, 
   Menu,
-  Leaf,
   ChevronDown,
   MapPin,
   ShoppingBag,
@@ -49,6 +48,7 @@ import { useTheme } from "@/lib/theme-provider";
 import { useCurrency } from "@/contexts/currency-context";
 import { regions } from "@/lib/categories";
 import { loadLanguageResources } from "@/i18n/index";
+import { AgriConnectLogo } from "@/components/agri-connect-logo";
 
 interface TopNavigationProps {
   cartItemCount?: number;
@@ -245,9 +245,9 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
             title="Return to AgriConnect Homepage"
             data-testid="link-brand-home"
           >
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 shadow-xs shadow-emerald-700/20 text-white shrink-0 group-hover:bg-emerald-700 transition-colors">
-              <Leaf className="h-5 w-5" />
-            </div>
+            <AgriConnectLogo
+              className="h-9 w-9 rounded-xl bg-emerald-600 shadow-xs shadow-emerald-700/20 shrink-0 group-hover:bg-emerald-700 transition-colors"
+            />
             <div className="hidden sm:flex flex-col leading-none">
               <span className="font-black text-base xl:text-lg tracking-tight text-slate-900 dark:text-slate-100">
                 AgriConnect

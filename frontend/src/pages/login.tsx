@@ -1,8 +1,9 @@
 import { useEffect } from "react";
-import { ArrowRight, Leaf, LockKeyhole, ShieldCheck, Sprout, Truck } from "lucide-react";
+import { ArrowRight, LockKeyhole, ShieldCheck, Sprout, Truck } from "lucide-react";
 import { useLocation, useSearch } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { getSafeReturnPath } from "@/lib/auth-utils";
+import { AgriConnectLogo } from "@/components/agri-connect-logo";
 
 const errorMessages: Record<string, string> = {
   unavailable: "Replit sign-in is temporarily unavailable. Please try again.",
@@ -30,7 +31,7 @@ export default function LoginPage() {
     <main className="grid min-h-screen bg-[#f6f8f1] lg:grid-cols-[1.08fr_0.92fr]" data-testid="page-login">
       <section className="relative hidden overflow-hidden bg-[#123c32] p-12 text-white lg:flex lg:flex-col">
         <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-lime-300 text-[#123c32]"><Leaf /></span>
+          <AgriConnectLogo className="h-11 w-11 rounded-2xl bg-lime-300" />
           <span><b className="block text-xl">AgriConnect</b><small className="font-bold uppercase tracking-[0.16em] text-lime-300">One connected marketplace</small></span>
         </div>
         <div className="relative z-10 my-auto max-w-xl">

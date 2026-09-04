@@ -35,6 +35,7 @@ import {
   Truck,
   Salad,
 } from "lucide-react";
+import { AgriConnectLogo } from "@/components/agri-connect-logo";
 import { useAuth } from "@/hooks/use-auth";
 import { AppLauncher } from "@/components/app-launcher";
 
@@ -217,9 +218,7 @@ export function AppNavRail() {
                   aria-label="Collapse sidebar"
                   data-testid="button-nav-rail-collapse"
                 >
-                  <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-emerald-500 to-green-600 flex items-center justify-center text-white shrink-0 shadow-sm group-hover:scale-105 transition-transform">
-                    <Leaf className="h-5 w-5 text-white stroke-[2.4]" />
-                  </div>
+                  <AgriConnectLogo className="h-10 w-10 rounded-xl bg-gradient-to-br from-emerald-500 to-green-600 shrink-0 shadow-sm group-hover:scale-105 transition-transform" />
                   <div className="min-w-0 flex-1 flex items-center justify-between">
                     <div className="min-w-0 flex-1">
                       <h1 className="font-black text-[17px] leading-tight tracking-tight text-slate-900 dark:text-slate-100">
