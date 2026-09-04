@@ -1,11 +1,11 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import {
-  Globe, Plus, Search, ExternalLink, Trash2, Edit2, Bookmark,
+  Globe, Plus, Search, Trash2, Edit2, Bookmark,
   RotateCcw, Sparkles, ShieldCheck, CloudSun, Layers, ArrowUpRight,
   FolderPlus, Check, X, Building, Truck, Cpu, BookOpen, AlertCircle,
-  ArrowLeft, Home,
+  ArrowLeft, Home, ChevronLeft, ChevronRight, RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -175,6 +175,7 @@ function saveSites(sites: SiteBookmark[]) {
 export default function MySitesPage() {
   const { t } = useTranslation();
   const { toast } = useToast();
+  const [, setLocation] = useLocation();
   const [sites, setSites] = useState<SiteBookmark[]>(() => loadSites());
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
@@ -191,6 +192,8 @@ export default function MySitesPage() {
   // Preview Drawer Modal
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewTitle, setPreviewTitle] = useState("");
+  const [previewKey, setPreviewKey] = useState(0);
+  const previewFrameRef = useRef<HTMLIFrameElement>(null);
 
   useEffect(() => {
     saveSites(sites);
@@ -236,8 +239,21 @@ export default function MySitesPage() {
       return;
     }
 
-    if (!trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://")) {
+    const isInternalPath = trimmedUrl.startsWith("/") && !trimmedUrl.startsWith("//");
+    if (!isInternalPath && !trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://")) {
       trimmedUrl = "https://" + trimmedUrl;
+    }
+    if (!isInternalPath) {
+      try {
+        const parsed = new URL(trimmedUrl);
+        if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.hostname) {
+          throw new Error("Unsupported URL");
+        }
+        trimmedUrl = parsed.toString();
+      } catch {
+        toast({ title: "Enter a valid public http/https website", variant: "destructive" });
+        return;
+      }
     }
 
     if (editingId) {
@@ -289,7 +305,16 @@ export default function MySitesPage() {
   };
 
   const handleOpenSite = (site: SiteBookmark) => {
-    window.open(site.url, "_blank", "noopener,noreferrer");
+    if (site.url.startsWith("/") && !site.url.startsWith("//")) {
+      setLocation(site.url);
+      return;
+    }
+    setPreviewUrl(site.url);
+    setPreviewTitle(site.name);
+    setPreviewKey((key) => key + 1);
+    window.requestAnimationFrame(() => {
+      document.getElementById("site-inline-browser")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
   };
 
   const getCategoryIcon = (cat: string) => {
@@ -406,6 +431,83 @@ export default function MySitesPage() {
           </div>
         </div>
 
+        {previewUrl && (
+          <section
+            id="site-inline-browser"
+            className="flex h-[68vh] min-h-[380px] scroll-mt-3 flex-col overflow-hidden rounded-xl border border-slate-700/80 bg-zinc-950 shadow-2xl"
+            data-testid="site-inline-browser"
+          >
+            <div className="flex shrink-0 items-center gap-2 border-b border-white/10 bg-zinc-800 px-3 py-2">
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPreviewUrl(null)}
+                  className="h-3 w-3 rounded-full border border-black/20 bg-[#ff5f57]"
+                  aria-label="Close website"
+                  data-testid="site-browser-close"
+                />
+                <span className="h-3 w-3 rounded-full border border-black/20 bg-[#febc2e]" />
+                <span className="h-3 w-3 rounded-full border border-black/20 bg-[#28c840]" />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  try { previewFrameRef.current?.contentWindow?.history.back(); } catch {}
+                }}
+                className="rounded p-1 text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+                aria-label="Go back"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  try { previewFrameRef.current?.contentWindow?.history.forward(); } catch {}
+                }}
+                className="rounded p-1 text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+                aria-label="Go forward"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewKey((key) => key + 1)}
+                className="rounded p-1 text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+                aria-label="Refresh website"
+                data-testid="site-browser-refresh"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </button>
+              <div className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md border border-white/10 bg-zinc-700/70 px-3 text-[11px] text-white/70">
+                <Globe className="h-3 w-3 shrink-0 text-white/45" />
+                <span className="truncate">{previewUrl}</span>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-end border-b border-white/10 bg-zinc-900 px-2 pt-1">
+              <div className="flex max-w-[260px] items-center gap-2 rounded-t-md border border-b-0 border-white/10 bg-zinc-700/70 px-3 py-1.5 text-[11px] text-white/80">
+                <Globe className="h-3 w-3 shrink-0 text-emerald-400" />
+                <span className="truncate">{previewTitle}</span>
+                <button
+                  type="button"
+                  onClick={() => setPreviewUrl(null)}
+                  className="ml-1 rounded-full p-0.5 hover:bg-white/15"
+                  aria-label="Close tab"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+            <iframe
+              key={previewKey}
+              ref={previewFrameRef}
+              src={`/api/proxy?url=${encodeURIComponent(previewUrl)}`}
+              title={previewTitle}
+              className="min-h-0 w-full flex-1 bg-white"
+              data-testid="site-browser-iframe"
+            />
+          </section>
+        )}
+
         {/* Sites Grid */}
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
           {filteredSites.map((site) => {
@@ -485,7 +587,7 @@ export default function MySitesPage() {
                     className="h-6 rounded-md bg-emerald-800 px-2 text-[10px] font-bold text-white shadow-2xs transition-colors hover:bg-emerald-900"
                   >
                     <span>Launch</span>
-                    <ExternalLink className="h-3 w-3" />
+                    <Globe className="h-3 w-3" />
                   </Button>
                 </div>
               </div>
