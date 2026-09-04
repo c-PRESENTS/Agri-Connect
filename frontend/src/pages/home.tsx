@@ -128,6 +128,10 @@ export default function Home() {
       urlParams.get("categoryId") ||
       findCategoryForSubcategory(publishedCategories, subcat);
     const section = urlParams.get("section");
+    if (cat === "dietary" && window.location.pathname === "/") {
+      setLocation(`/dietary?subcategory=${encodeURIComponent(subcat || "keto")}`);
+      return;
+    }
     setSearchQuery(searchFromUrl);
     if (cat) {
       setSelectedCategory(cat);
@@ -141,7 +145,7 @@ export default function Home() {
       setFilters({});
     }
     setActiveSection(section);
-  }, [urlParams, publishedCategories]);
+  }, [urlParams, publishedCategories, setLocation]);
 
   useEffect(() => {
     const onClose = () => {
@@ -184,6 +188,10 @@ export default function Home() {
   }, [expandedCategory]);
 
   const handleCategorySelect = useCallback((categoryId: string, subcategoryId?: string) => {
+    if (categoryId === "dietary") {
+      setLocation(`/dietary?subcategory=${encodeURIComponent(subcategoryId || "keto")}`);
+      return;
+    }
     setSelectedCategory(categoryId);
     setSelectedSubcategory(subcategoryId);
     const qs = new URLSearchParams();
@@ -194,6 +202,10 @@ export default function Home() {
   }, [setLocation]);
 
   const handleSubcategoryClick = useCallback((subId: string | null) => {
+    if (selectedCategory === "dietary") {
+      setLocation(`/dietary?subcategory=${encodeURIComponent(subId || "keto")}`);
+      return;
+    }
     setActiveSubcategory(subId);
     setActiveSection(null);
     setSelectedSubcategory(subId || undefined);

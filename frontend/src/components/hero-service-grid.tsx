@@ -71,7 +71,7 @@ const ALL_ITEMS: QuickAccessItem[] = [
   { id: "trend-hub",  path: "/dashboard",                  icon: Mountain,        label: "nav.dashboard",      fallbackLabel: "Trend",            color: "text-amber-400",   public: true, hasAmberSparkline: true, badge: "Trend", badgeType: "trend" },
   { id: "other",      path: "/?category=other-agri",       icon: Wheat,           label: "category.other_agri",fallbackLabel: "Other Agri",       color: "text-yellow-400",  public: true, category: "other-agri" },
   { id: "super",      path: "/?category=supermarket",      icon: Store,           label: "home.supermarket",   fallbackLabel: "Supermarket",      color: "text-purple-400",  public: true, category: "supermarket" },
-  { id: "dietary",    path: "/?category=dietary",          icon: Heart,           label: "category.dietary",   fallbackLabel: "Dietary",          color: "text-pink-400",    public: true, category: "dietary" },
+  { id: "dietary",    path: "/dietary?subcategory=keto",   icon: Heart,           label: "category.dietary",   fallbackLabel: "Dietary",          color: "text-pink-400",    public: true, category: "dietary" },
   { id: "specialty",  path: "/?category=specialty",        icon: Star,            label: "category.specialty", fallbackLabel: "Specialty",        color: "text-emerald-400", public: true, category: "specialty" },
   { id: "bio",        path: "/?category=bio-products",     icon: Leaf,            label: "category.bio",       fallbackLabel: "Bio",              color: "text-teal-400",    public: true, category: "bio-products" },
 

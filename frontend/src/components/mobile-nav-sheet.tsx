@@ -29,7 +29,7 @@ const ITEMS: RailItem[] = [
   { id: "cat-livestock", path: "/?category=livestock",       icon: Beef,            label: "Livestock",  public: true, category: "livestock"        },
   { id: "cat-inputs",    path: "/?category=inputs-tools",    icon: Wrench,          label: "Inputs",     public: true, category: "inputs-tools"     },
   { id: "cat-super",     path: "/?category=supermarket",     icon: Store,           label: "Market",     public: true, category: "supermarket"      },
-  { id: "cat-dietary",   path: "/?category=dietary",         icon: Salad,           label: "Dietary",    public: true, category: "dietary"          },
+  { id: "cat-dietary",   path: "/dietary?subcategory=keto",  icon: Salad,           label: "Dietary",    public: true, category: "dietary"          },
   { id: "cat-modern",    path: "/?category=modern-farming",  icon: Sparkles,        label: "Modern",     public: true, category: "modern-farming"   },
   { id: "cat-services",  path: "/?category=services",        icon: Briefcase,       label: "Service",    public: true, category: "services"         },
   { id: "cat-bio",       path: "/?category=bio-products",    icon: Leaf,            label: "Bio",        public: true, category: "bio-products"     },
@@ -170,6 +170,14 @@ export function MobileNavSheet() {
     }
 
     if (item.category) {
+      if (item.category === "dietary") {
+        setActiveCat(null);
+        setExpandedSub(null);
+        setOpen(false);
+        document.documentElement.style.setProperty("--mobile-nav-w", "0px");
+        setLocation("/dietary?subcategory=keto");
+        return;
+      }
       setActiveCat(item.category);
       setExpandedSub(null);
     } else {
