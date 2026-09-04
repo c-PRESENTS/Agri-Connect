@@ -311,7 +311,7 @@ export default function OrganisationControlCentrePage({ defaultSection = "overvi
   const [section, setSection] = useState<AdminSection>(() => validAdminSection(defaultSection));
   const [search, setSearch] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
 
   useEffect(() => setSection(validAdminSection(defaultSection)), [defaultSection]);
 
@@ -331,6 +331,8 @@ export default function OrganisationControlCentrePage({ defaultSection = "overvi
         className={`fixed inset-y-0 left-0 z-40 bg-[#042f28] text-white shadow-2xl transition-all duration-200 ease-in-out lg:translate-x-0 border-r border-emerald-900/30 ${
           mobileNavOpen ? "translate-x-0" : "-translate-x-full"
         } ${sidebarCollapsed ? "w-[5rem]" : "w-[18.5rem]"}`}
+        onMouseEnter={() => setSidebarCollapsed(false)}
+        onMouseLeave={() => setSidebarCollapsed(true)}
       >
         <AdminSidebar
           section={section}

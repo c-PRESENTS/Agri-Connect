@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
 import {
   Plus, MoreVertical, Pencil, Trash2, Globe, Check,
-  X, RefreshCw, ChevronLeft, ChevronRight, ExternalLink,
+  X, RefreshCw, ChevronLeft, ChevronRight,
   Crown, Sun, CloudRain, Shield, Sprout, Leaf, RotateCcw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -46,15 +46,6 @@ const DEFAULT_BOOKMARKS: Bookmark[] = [
   { id: "brave",     name: "Brave",     url: "https://search.brave.com",      color: "bg-[#ea580c]", iconType: "brave"   },
   { id: "agri-site", name: "Agri Mkt",  url: "https://agrimarket.gov.in",     color: "bg-[#f59e0b]", iconType: "agri"    },
 ];
-
-const INLINE_PREVIEW_HOSTS = new Set([
-  "gov.uk",
-  "www.gov.uk",
-  "agritech.tnau.ac.in",
-  "bbc.co.uk",
-  "www.bbc.co.uk",
-  "wttr.in",
-]);
 
 function readBookmarks(): Bookmark[] {
   try {
@@ -100,14 +91,6 @@ function normalizeUrl(url: string) {
 function isInternalPath(url: string) {
   return url.startsWith("/") && !url.startsWith("//");
 }
-function canUseInlinePreview(url: string) {
-  try {
-    return INLINE_PREVIEW_HOSTS.has(new URL(url).hostname.toLowerCase());
-  } catch {
-    return false;
-  }
-}
-
 function isFirstPartyAgriConnectUrl(url: string) {
   try {
     const hostname = new URL(normalizeUrl(url)).hostname.toLowerCase();
@@ -212,11 +195,6 @@ export const UserBookmarks = memo(function UserBookmarks() {
     }
     if (parsed.origin === window.location.origin) {
       setWouterLocation(`${parsed.pathname}${parsed.search}${parsed.hash}`);
-      return;
-    }
-
-    if (!canUseInlinePreview(url)) {
-      window.open(url, "_blank", "noopener,noreferrer");
       return;
     }
 
@@ -477,15 +455,6 @@ export const UserBookmarks = memo(function UserBookmarks() {
                 <span className="truncate">{panel.url}</span>
               </div>
 
-              {/* Open externally */}
-              <button
-                onClick={() => window.open(panel.url, "_blank", "noopener,noreferrer")}
-                className="p-1 rounded text-white/50 hover:text-white/90 hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
-                title="Open in browser"
-                data-testid="browser-open-external"
-              >
-                <ExternalLink className="h-3 w-3" />
-              </button>
             </div>
 
             {/* Tab strip */}

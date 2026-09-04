@@ -139,7 +139,7 @@ export function registerProxyRoutes(app: Express): void {
         `<html><body style="font-family:sans-serif;padding:40px;color:#333">
           <h2>Could not reach this site</h2>
           <p>${err.message}</p>
-          <p><a href="${targetUrl}" target="_blank">Try opening it in a new tab instead</a></p>
+           <p>Return to AgriConnect and edit this site from the Add site menu.</p>
         </body></html>`
       );
     }

@@ -131,29 +131,15 @@ const NAV_SECTIONS: NavSection[] = [
   },
 ];
 
-const LS_EXPANDED = "agri-nav-expanded";
-
-function readExpanded(): boolean {
-  try {
-    const saved = localStorage.getItem(LS_EXPANDED);
-    return saved === null ? false : saved === "1";
-  } catch {
-    return false;
-  }
-}
-
 export function AppNavRail() {
   const [location, setLocation] = useLocation();
   const search = useSearch();
   const currentCategory = new URLSearchParams(search || "").get("category");
   const { isAuthenticated } = useAuth();
-  const [expanded, setExpanded] = useState<boolean>(() => readExpanded());
+  const [expanded, setExpanded] = useState(false);
   const [launcherOpen, setLauncherOpen] = useState(false);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(LS_EXPANDED, expanded ? "1" : "0");
-    } catch {}
     window.dispatchEvent(new CustomEvent("agri-nav-expanded-changed", { detail: expanded }));
   }, [expanded]);
 
@@ -200,6 +186,8 @@ export function AppNavRail() {
       <aside
         className="hidden lg:flex flex-col bg-slate-50/95 dark:bg-sidebar border-r border-slate-200/90 dark:border-border/60 shrink-0 select-none z-40 h-screen h-[100dvh] transition-all duration-200 ease-in-out overflow-hidden shadow-xs"
         style={{ width: expanded ? W_EXPANDED : W_COLLAPSED }}
+        onMouseEnter={() => setExpanded(true)}
+        onMouseLeave={() => setExpanded(false)}
         data-testid="app-nav-rail"
       >
         {expanded ? (
