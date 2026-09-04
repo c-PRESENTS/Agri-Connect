@@ -834,7 +834,7 @@ export function AgriCategoriesManagement({
                       </p>
                     </div>
                   </div>
-                  <Button variant="ghost" size="icon" className="h-7 w-7 text-[#078c52]" onClick={() => setLocation("/sellers/" + encodeURIComponent(seller.id))}>
+                  <Button variant="ghost" size="icon" className="h-7 w-7 text-[#078c52]" onClick={() => setLocation(`/sellers/${encodeURIComponent(seller.id)}`)}>
                     <ShoppingCart className="h-3.5 w-3.5" />
                   </Button>
                 </div>

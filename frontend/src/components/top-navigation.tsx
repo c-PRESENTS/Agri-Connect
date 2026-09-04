@@ -25,6 +25,8 @@ import {
   Sun,
   Moon,
   Check,
+  LogIn,
+  Building2,
 } from "lucide-react";
 import { SearchAutocomplete } from "./search-autocomplete";
 import { SidebarContext } from "@/components/ui/sidebar";
@@ -113,31 +115,11 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
 
   const { region: currentRegion, setRegion } = useCurrency();
   const { user, isAuthenticated, logout, switchAccountMode } = useAuth();
-  const adminAccess = useAdminAccess();
+  const adminAccess = useAdminAccess(isAuthenticated);
 
-  const isSuperAdmin = Boolean(
-    isAuthenticated && (
-      user?.role === "super_admin" ||
-      user?.role === "admin" ||
-      adminAccess.data?.role?.isSuperAdmin === true
-    )
-  );
-
-  const isOrgEmail = Boolean(
-    isAuthenticated && user?.email && (
-      user.email.endsWith("@agriconnect.org") ||
-      user.email.endsWith("@agriconnect.com") ||
-      user.email.endsWith(".org") ||
-      user.email.endsWith(".gov") ||
-      user.email.endsWith(".edu") ||
-      user.email.includes("@org.") ||
-      user.email.includes("@organisation.") ||
-      user.email.includes("@organization.") ||
-      Boolean(adminAccess.data?.organisation)
-    )
-  );
-
-  const canAccessOrgPortal = isSuperAdmin || isOrgEmail || Boolean(adminAccess.data?.hasAccess);
+  // The organisation repository is authoritative. Email domains and ordinary
+  // marketplace roles must never make the protected portal appear available.
+  const canAccessOrgPortal = Boolean(isAuthenticated && adminAccess.data?.hasAccess);
 
   const userDisplayName = user
     ? user.name?.trim() ||
@@ -298,7 +280,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
                 <item.icon className={`h-3.5 w-3.5 shrink-0 stroke-[2.2] ${
                   isActive ? "text-emerald-700 dark:text-emerald-300" : "text-slate-700 dark:text-slate-300"
                 }`} />
-                <span>{item.label}</span>
+                <span className="hidden 2xl:inline">{item.label}</span>
               </button>
             );
           })}
@@ -332,7 +314,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
         </div>
 
         {/* ── 5. QUICK TOOLS & PREFERENCES ── */}
-        <div className="flex items-center gap-1 xl:gap-1.5 shrink-0 ml-auto">
+        <div className="hidden 2xl:flex items-center gap-1 xl:gap-1.5 shrink-0 ml-auto">
           
           {/* ① AI Assistant (Sparkling diamond squircle) */}
           <button
@@ -450,7 +432,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
         <div className="flex items-center gap-1 xl:gap-1.5 shrink-0">
           
           {/* Notification Bell with Badge 5 */}
-          <Button
+          {isAuthenticated && <Button
             variant="ghost"
             size="icon"
             onClick={() => setLocation("/orders")}
@@ -462,10 +444,10 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
             <span className="absolute -top-1 -right-1 bg-red-600 text-white text-[10px] font-black h-4 min-w-[16px] px-1 rounded-full flex items-center justify-center shadow-xs ring-1.5 ring-white dark:ring-card leading-none">
               5
             </span>
-          </Button>
+          </Button>}
 
           {/* Chat Message Bubble */}
-          <Button
+          {isAuthenticated && <Button
             variant="ghost"
             size="icon"
             onClick={() => setLocation("/support")}
@@ -474,10 +456,10 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
             data-testid="button-messages"
           >
             <MessageSquare className="h-4.5 w-4.5" />
-          </Button>
+          </Button>}
 
           {/* Switch to Seller / Buyer Account Button */}
-          <Button
+          {isAuthenticated && <Button
             variant="outline"
             size="sm"
             onClick={handleToggleAccountMode}
@@ -487,7 +469,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
           >
             <RefreshCw className={`h-3.5 w-3.5 ${switchAccountMode.isPending ? "animate-spin" : ""}`} />
             <span>{isSellerMode ? "Switch to Buyer" : "Switch to Seller"}</span>
-          </Button>
+          </Button>}
 
           {/* Cart with count badge */}
           <button
@@ -511,22 +493,44 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
             </div>
           </button>
 
-          {/* Organisation Portal Green Leaf Button (Super Admin / Org Email) - Placed after Cart with clean margin */}
-          {canAccessOrgPortal && (
-            <button
-              type="button"
+          {!isAuthenticated ? (
+            <div className="flex items-center gap-1.5 shrink-0 mr-1">
+              <Button
+                size="sm"
+                onClick={() => setLocation("/login")}
+                className="h-10 rounded-xl bg-amber-400 px-3 font-black tracking-wide text-slate-950 shadow-sm hover:bg-amber-300"
+                data-testid="button-login-nav"
+              >
+                <LogIn className="mr-1.5 h-4 w-4" />
+                LOGIN
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setLocation("/admin/sign-in?returnTo=%2Fadmin%2Fcontrol-centre")}
+                className="hidden xl:inline-flex h-10 rounded-xl border-2 border-emerald-700 px-3 font-black tracking-wide text-emerald-800 hover:bg-emerald-50 dark:text-emerald-300"
+                title="Authorised organisation users only"
+                data-testid="button-organisation-login-nav"
+              >
+                <Building2 className="mr-1.5 h-4 w-4" />
+                ORG LOGIN
+              </Button>
+            </div>
+          ) : canAccessOrgPortal ? (
+            <Button
+              size="sm"
               onClick={() => setLocation("/admin/control-centre")}
-              className="h-9 w-9 rounded-xl bg-gradient-to-br from-lime-400 via-emerald-500 to-green-600 hover:from-lime-500 hover:to-green-700 text-white flex items-center justify-center shadow-xs hover:shadow-md transition-all cursor-pointer hover:scale-105 active:scale-95 shrink-0 border border-emerald-500/50 mr-2"
-              title="Organisation Portal & Control Centre"
-              aria-label="Organisation Portal"
-              data-testid="button-org-portal-leaf"
+              className="h-10 rounded-xl bg-gradient-to-r from-lime-400 to-emerald-600 px-3 font-black text-emerald-950 shadow-sm hover:from-lime-300 hover:to-emerald-500"
+              title="Open Organisation Portal & Control Centre"
+              data-testid="button-org-portal"
             >
-              <Leaf className="h-4.5 w-4.5 text-white stroke-[2.4] drop-shadow-xs" />
-            </button>
-          )}
+              <Building2 className="mr-1.5 h-4 w-4" />
+              <span className="hidden 2xl:inline">ORGANISATION</span>
+            </Button>
+          ) : null}
 
           {/* User Profile */}
-          <DropdownMenu>
+          {isAuthenticated && <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
@@ -581,7 +585,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
                 {t("nav.signout", "Sign Out")}
               </DropdownMenuItem>
             </DropdownMenuContent>
-          </DropdownMenu>
+          </DropdownMenu>}
         </div>
       </div>
     </header>
