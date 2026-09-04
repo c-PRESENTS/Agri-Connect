@@ -1,28 +1,28 @@
-import { useEffect, useState } from "react";
-import { KeyRound, Leaf, ShieldCheck } from "lucide-react";
-import { Link, useLocation, useSearch } from "wouter";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { useAuth } from "@/hooks/use-auth";
+import { ArrowRight, Leaf, LockKeyhole, ShieldCheck } from "lucide-react";
+import { Link, useSearch } from "wouter";
 import { getSafeReturnPath } from "@/lib/auth-utils";
 
 export default function AdminSignInPage() {
-  const { login, verifyMfa, isAuthenticated, isLoading } = useAuth();
-  const [, setLocation] = useLocation();
-  const returnPath = getSafeReturnPath(new URLSearchParams(useSearch()).get("returnTo"), "/admin");
-  const [credentials, setCredentials] = useState({ email: "", password: "" });
-  const [mfa, setMfa] = useState(false);
-  const [code, setCode] = useState("");
-  const [error, setError] = useState("");
-  useEffect(() => { if (!isLoading && isAuthenticated) setLocation(returnPath); }, [isAuthenticated, isLoading, returnPath, setLocation]);
-  const submit = async () => {
-    setError("");
-    try {
-      if (mfa) { await verifyMfa.mutateAsync(code); setLocation(returnPath); }
-      else { const result = await login.mutateAsync(credentials); if (result.requiresMfa) setMfa(true); else setLocation(returnPath); }
-    } catch { setError(mfa ? "Invalid or expired authenticator/recovery code." : "Email, password, or account status is invalid."); }
-  };
-  return <main className="flex min-h-screen items-center justify-center bg-gradient-to-br from-emerald-950 via-emerald-900 to-lime-900 p-4" data-testid="admin-sign-in-page"><Card className="w-full max-w-md border-white/20 shadow-2xl"><CardHeader><div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-primary text-primary-foreground"><Leaf className="h-6 w-6" /></div><CardTitle className="text-2xl">Organisation Portal sign in</CardTitle><p className="text-sm text-muted-foreground">Use your invited AgriConnect employee account. There is no separate administrator identity.</p></CardHeader><CardContent className="space-y-4">{mfa ? <><div className="rounded-xl border bg-muted/40 p-3 text-sm"><ShieldCheck className="mr-2 inline h-4 w-4 text-emerald-600" />Password accepted. Complete two-factor authentication.</div><div><Label>Authenticator or recovery code</Label><Input value={code} onChange={(event) => setCode(event.target.value)} autoComplete="one-time-code" /></div></> : <><div><Label>Email</Label><Input type="email" value={credentials.email} onChange={(event) => setCredentials({ ...credentials, email: event.target.value })} autoComplete="email" /></div><div><Label>Password</Label><Input type="password" value={credentials.password} onChange={(event) => setCredentials({ ...credentials, password: event.target.value })} autoComplete="current-password" /></div></>}{error && <p className="text-sm text-destructive">{error}</p>}<Button className="w-full" disabled={login.isPending || verifyMfa.isPending || (mfa ? code.trim().length < 6 : !credentials.email || credentials.password.length < 8)} onClick={submit}>{mfa ? <><KeyRound className="mr-2 h-4 w-4" />Verify and sign in</> : "Sign in"}</Button><div className="flex justify-between text-sm"><Link href="/reset-password" className="text-primary hover:underline">Forgot password?</Link><Link href="/login" className="text-muted-foreground hover:underline">Use phone or Google</Link></div></CardContent></Card></main>;
+  const search = new URLSearchParams(useSearch());
+  const returnTo = getSafeReturnPath(search.get("returnTo"), "/admin");
+  const error = search.get("error") === "not-approved"
+    ? "This account does not have active Organisation Control Centre access. Ask an organisation owner to approve your verified Replit email."
+    : null;
+  const signInUrl = `/api/auth/replit/login?returnTo=${encodeURIComponent(returnTo)}`;
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-gradient-to-br from-emerald-950 via-emerald-900 to-lime-900 p-4" data-testid="admin-sign-in-page">
+      <div className="w-full max-w-md rounded-3xl border border-white/20 bg-white p-8 shadow-2xl">
+        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-900 text-white"><Leaf /></div>
+        <h1 className="mt-5 text-2xl font-black">Organisation Portal</h1>
+        <p className="mt-2 text-sm leading-6 text-slate-500">Continue with the Replit account whose verified email was invited by your organisation.</p>
+        {error && <p className="mt-5 rounded-xl bg-rose-50 p-3 text-sm font-semibold text-rose-700">{error}</p>}
+        <a data-testid="admin-login-btn" href={signInUrl} className="mt-7 flex h-12 items-center justify-center gap-2 rounded-xl bg-emerald-900 text-sm font-black text-white hover:bg-emerald-800">
+          <LockKeyhole className="h-4 w-4" /> Continue with Replit <ArrowRight className="h-4 w-4" />
+        </a>
+        <div className="mt-5 flex gap-2 rounded-xl border bg-slate-50 p-3 text-xs leading-5 text-slate-600"><ShieldCheck className="h-4 w-4 shrink-0 text-emerald-700" />Organisation roles and permissions are checked after sign-in.</div>
+        <Link href="/" className="mt-6 block text-center text-sm font-semibold text-emerald-800 hover:underline">Back to AgriConnect</Link>
+      </div>
+    </main>
+  );
 }

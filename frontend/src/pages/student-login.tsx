@@ -1,35 +1,20 @@
+import { ArrowRight, GraduationCap, ShieldCheck } from "lucide-react";
 import { Link } from "wouter";
-import { GraduationCap, ShieldCheck } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 export default function StudentLoginPage() {
+  const signInUrl = `/api/auth/replit/login?returnTo=${encodeURIComponent("/farmers-help/student")}`;
   return (
     <main className="flex min-h-screen items-center justify-center bg-muted/30 px-4">
-      <Card className="w-full max-w-md">
-        <CardHeader className="text-center">
-          <GraduationCap className="mx-auto h-10 w-10 text-primary" />
-          <CardTitle>Student Help Point</CardTitle>
-          <p className="text-sm text-muted-foreground">
-            MVP demo access is enabled for the investor presentation.
-          </p>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <Button asChild className="w-full">
-            <Link href="/farmers-help/student">Open Student Help Point</Link>
-          </Button>
-          <div className="flex gap-2 rounded-md border p-3 text-xs text-muted-foreground">
-            <ShieldCheck className="h-4 w-4 shrink-0 text-primary" />
-            <span>
-              Google verification is temporarily disabled for the MVP demo and
-              can be enforced again after the investor review.
-            </span>
-          </div>
-          <a className="block text-center text-sm text-primary underline" href="/login">
-            Use marketplace login instead
-          </a>
-        </CardContent>
-      </Card>
+      <div className="w-full max-w-md rounded-3xl border bg-white p-8 text-center shadow-lg">
+        <GraduationCap className="mx-auto h-11 w-11 text-primary" />
+        <h1 className="mt-4 text-2xl font-black">Student Help Point</h1>
+        <p className="mt-2 text-sm leading-6 text-muted-foreground">Sign in with Replit using the verified institutional email connected to your active student access.</p>
+        <a data-testid="student-login-btn" href={signInUrl} className="mt-7 flex h-12 items-center justify-center gap-2 rounded-xl bg-primary text-sm font-black text-primary-foreground">
+          Continue with Replit <ArrowRight className="h-4 w-4" />
+        </a>
+        <div className="mt-5 flex gap-2 rounded-xl border p-3 text-left text-xs leading-5 text-muted-foreground"><ShieldCheck className="h-4 w-4 shrink-0 text-primary" />Signing in does not grant student access unless your institutional entitlement is active.</div>
+        <Link href="/login" className="mt-6 block text-sm text-primary underline">Marketplace sign in</Link>
+      </div>
     </main>
   );
 }

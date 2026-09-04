@@ -3,28 +3,6 @@ import { useLocation } from "wouter";
 import { apiRequest, getQueryFn } from "@/lib/queryClient";
 import type { User, UpdateProfileInput } from "@shared/schema";
 
-type LoginInput = {
-  email: string;
-  password: string;
-};
-
-type RegisterInput = LoginInput & {
-  name?: string;
-};
-
-type SendOtpInput = {
-  phone: string;
-};
-
-type VerifyOtpInput = {
-  phone: string;
-  code: string;
-};
-
-type GoogleLoginInput = {
-  credential: string;
-};
-
 export function useAuth() {
   const queryClient = useQueryClient();
   const [, setLocation] = useLocation();
@@ -68,61 +46,6 @@ export function useAuth() {
     },
   });
 
-  const login = useMutation({
-    mutationFn: async (credentials: LoginInput) => {
-      const res = await apiRequest("POST", "/api/auth/login", credentials);
-      return res.json();
-    },
-    onSuccess: (data) => {
-      queryClient.setQueryData(["/api/auth/user"], data);
-    },
-  });
-
-  const register = useMutation({
-    mutationFn: async (credentials: RegisterInput) => {
-      const res = await apiRequest("POST", "/api/auth/register", credentials);
-      return res.json();
-    },
-    onSuccess: (data) => {
-      queryClient.setQueryData(["/api/auth/user"], data);
-    },
-  });
-
-  const sendOtp = useMutation({
-    mutationFn: async (input: SendOtpInput) => {
-      const res = await apiRequest("POST", "/api/auth/otp/send", input);
-      return res.json();
-    },
-  });
-
-  const verifyOtp = useMutation({
-    mutationFn: async (input: VerifyOtpInput) => {
-      const res = await apiRequest("POST", "/api/auth/otp/verify", input);
-      return res.json();
-    },
-    onSuccess: (data) => {
-      if (data.user) queryClient.setQueryData(["/api/auth/user"], data.user);
-    },
-  });
-
-  const googleLogin = useMutation({
-    mutationFn: async (input: GoogleLoginInput) => {
-      const res = await apiRequest("POST", "/api/auth/google", input);
-      return res.json();
-    },
-    onSuccess: (data) => {
-      if (data.user) queryClient.setQueryData(["/api/auth/user"], data.user);
-    },
-  });
-
-  const verifyMfa = useMutation({
-    mutationFn: async (code: string) => {
-      const res = await apiRequest("POST", "/api/auth/mfa/verify", { code });
-      return res.json();
-    },
-    onSuccess: (data) => queryClient.setQueryData(["/api/auth/user"], data.user),
-  });
-
   const logout = async () => {
     await apiRequest("POST", "/api/auth/logout", {});
     queryClient.setQueryData(["/api/auth/user"], null);
@@ -134,12 +57,6 @@ export function useAuth() {
     user: user ?? null,
     isLoading,
     isAuthenticated: !!user,
-    login,
-    register,
-    sendOtp,
-    verifyOtp,
-    googleLogin,
-    verifyMfa,
     logout,
     updateProfile,
     completeProfile,

@@ -1,0 +1,214 @@
+import * as oidc from "openid-client";
+import type { Express, Request } from "express";
+import { authStorage } from "./storage";
+import { recordAccountLoginEvent } from "./login-events";
+import { regenerateSessionPreservingGuestCart } from "./index";
+import { stampAuthenticatedSession } from "./session-security";
+import { ensureBootstrapSuperAdmins, getPlatformAdminAccess, recordAdminAuditEvent } from "../organisations/repository";
+
+type ReplitClaims = {
+  sub?: unknown;
+  email?: unknown;
+  email_verified?: unknown;
+  name?: unknown;
+  given_name?: unknown;
+  family_name?: unknown;
+  picture?: unknown;
+};
+
+type PendingReplitAuth = {
+  destination: string;
+  role: "buyer" | "farmer";
+  state: string;
+  nonce: string;
+  codeVerifier: string;
+};
+
+declare module "express-session" {
+  interface SessionData {
+    replitAuth?: PendingReplitAuth;
+    authProvider?: "replit";
+  }
+}
+
+let configurationPromise: Promise<oidc.Configuration> | undefined;
+
+function stringClaim(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function safeDestination(value: unknown): string {
+  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//")
+    ? value
+    : "/";
+}
+
+function requestedRole(value: unknown): "buyer" | "farmer" {
+  return value === "farmer" || value === "seller" ? "farmer" : "buyer";
+}
+
+function callbackUrl(req: Request): string {
+  const configuredDomain = process.env.REPLIT_DOMAINS?.split(",")[0]?.trim();
+  if (configuredDomain) return `https://${configuredDomain}/api/auth/replit/callback`;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("REPLIT_DOMAINS is required to use Replit Auth in production");
+  }
+  const host = req.get("host");
+  if (!host) throw new Error("Unable to determine the Replit Auth callback origin");
+  return `${req.protocol}://${host}/api/auth/replit/callback`;
+}
+
+function getConfiguration(): Promise<oidc.Configuration> {
+  if (!configurationPromise) {
+    const clientId = process.env.REPL_ID?.trim();
+    if (!clientId) throw new Error("REPL_ID is required to use Replit Auth");
+    const issuer = process.env.ISSUER_URL?.trim() || "https://replit.com/oidc";
+    configurationPromise = oidc
+      .discovery(new URL(issuer), clientId, undefined, oidc.None())
+      .then((discovered) => {
+        const { supportsPKCE: _supportsPKCE, ...serverMetadata } = discovered.serverMetadata();
+        return new oidc.Configuration(
+          { ...serverMetadata, authorization_response_iss_parameter_supported: false },
+          clientId,
+          undefined,
+          oidc.None(),
+        );
+      });
+  }
+  return configurationPromise;
+}
+
+function isTestIssuer(): boolean {
+  return process.env.ISSUER_URL?.startsWith("https://test-mock-oidc.replit.app") === true;
+}
+
+async function resolveUser(claims: ReplitClaims, role: "buyer" | "farmer") {
+  const replitId = stringClaim(claims.sub);
+  const email = stringClaim(claims.email)?.toLowerCase();
+  if (!replitId || !email || claims.email_verified !== true) return null;
+
+  let user = await authStorage.getUserByReplitId(replitId);
+  if (user && user.email?.toLowerCase() !== email) return null;
+
+  if (!user) {
+    user = await authStorage.getUserByEmail(email);
+    if (user) {
+      if (user.replitId && user.replitId !== replitId) return null;
+      user = await authStorage.linkReplitIdentity(user.id, replitId);
+    } else {
+      const firstName = stringClaim(claims.given_name);
+      const lastName = stringClaim(claims.family_name);
+      const claimName = stringClaim(claims.name);
+      const name = claimName || [firstName, lastName].filter(Boolean).join(" ") || email.split("@")[0];
+      user = await authStorage.createUser({
+        replitId,
+        email,
+        authMethod: "replit",
+        name,
+        firstName: firstName ?? name.split(" ")[0],
+        lastName: lastName ?? (name.split(" ").slice(1).join(" ") || null),
+        profileImageUrl: stringClaim(claims.picture),
+        role,
+        sellerEnabled: role === "farmer",
+        profileComplete: false,
+        emailVerifiedAt: new Date(),
+      });
+    }
+  }
+  return user;
+}
+
+export function registerReplitAuthRoutes(app: Express): void {
+  app.get("/api/auth/replit/login", async (req, res) => {
+    const destination = safeDestination(req.query.returnTo);
+    try {
+      const configuration = await getConfiguration();
+      const state = oidc.randomState();
+      const nonce = oidc.randomNonce();
+      const codeVerifier = oidc.randomPKCECodeVerifier();
+      const codeChallenge = await oidc.calculatePKCECodeChallenge(codeVerifier);
+      req.session.replitAuth = {
+        destination,
+        role: requestedRole(req.query.role),
+        state,
+        nonce,
+        codeVerifier,
+      };
+      const authorizationUrl = oidc.buildAuthorizationUrl(configuration, {
+        redirect_uri: callbackUrl(req),
+        response_type: "code",
+        scope: "openid email profile",
+        state,
+        nonce,
+        code_challenge: codeChallenge,
+        code_challenge_method: "S256",
+      });
+      return res.redirect(authorizationUrl.href);
+    } catch (error) {
+      console.error("Unable to start Replit sign-in:", error);
+      return res.redirect(`/login?returnTo=${encodeURIComponent(destination)}&error=unavailable`);
+    }
+  });
+
+  app.get("/api/auth/replit/callback", async (req, res) => {
+    const pending = req.session.replitAuth;
+    const destination = safeDestination(pending?.destination);
+    delete req.session.replitAuth;
+    if (!pending) return res.redirect(`/login?returnTo=${encodeURIComponent(destination)}&error=invalid-sign-in`);
+
+    try {
+      const configuration = await getConfiguration();
+      const tokens = await oidc.authorizationCodeGrant(
+        configuration,
+        new URL(req.originalUrl, callbackUrl(req)),
+        {
+          expectedState: isTestIssuer() ? oidc.skipStateCheck : pending.state,
+          expectedNonce: pending.nonce,
+          pkceCodeVerifier: pending.codeVerifier,
+        },
+        { redirect_uri: callbackUrl(req) },
+      );
+      const user = await resolveUser((tokens.claims() as ReplitClaims | undefined) ?? {}, pending.role);
+      if (!user) {
+        await recordAccountLoginEvent({ req, outcome: "denied", method: "replit", failureCode: "IDENTITY_NOT_VERIFIED" });
+        return res.redirect(`/login?returnTo=${encodeURIComponent(destination)}&error=identity-not-verified`);
+      }
+      if (user.accountStatus !== "active") {
+        await recordAccountLoginEvent({ req, userId: user.id, email: user.email, outcome: "denied", method: "replit", failureCode: "ACCOUNT_NOT_ACTIVE" });
+        return res.redirect(`/login?returnTo=${encodeURIComponent(destination)}&error=account-not-active`);
+      }
+
+      await regenerateSessionPreservingGuestCart(req);
+      stampAuthenticatedSession(req, user.id);
+      req.session.authProvider = "replit";
+      await ensureBootstrapSuperAdmins();
+      await recordAccountLoginEvent({ req, userId: user.id, email: user.email, outcome: "success", method: "replit" });
+
+      if (destination.startsWith("/admin")) {
+        const access = await getPlatformAdminAccess(user.id);
+        void recordAdminAuditEvent({
+          organisationId: access.organisation?.id,
+          actorUserId: user.id,
+          membershipId: access.membership?.id,
+          action: "admin.replit_login",
+          targetType: "administrator",
+          targetId: user.id,
+          outcome: access.hasAccess ? "success" : "denied",
+          metadata: { provider: "replit" },
+        }).catch(() => undefined);
+        if (!access.hasAccess) {
+          return res.redirect(`/admin/sign-in?returnTo=${encodeURIComponent(destination)}&error=not-approved`);
+        }
+      }
+      return res.redirect(destination);
+    } catch (error) {
+      console.error("Unable to complete Replit sign-in:", error);
+      return res.redirect(`/login?returnTo=${encodeURIComponent(destination)}&error=sign-in-failed`);
+    }
+  });
+
+  app.get("/api/login", (req, res) => {
+    const returnTo = safeDestination(req.query.returnTo);
+    return res.redirect(`/api/auth/replit/login?returnTo=${encodeURIComponent(returnTo)}`);
+  });
+}

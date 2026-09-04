@@ -50,6 +50,7 @@ export const users = pgTable("users", {
   phone: varchar("phone").unique(),
   passwordHash: text("password_hash"),
   googleId: varchar("google_id").unique(),
+  replitId: varchar("replit_id").unique(),
   authMethod: text("auth_method").notNull().default("otp"),
   firstName: varchar("first_name"),
   lastName: varchar("last_name"),

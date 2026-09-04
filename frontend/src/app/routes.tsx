@@ -56,8 +56,6 @@ const AdminVerificationDetailPage = lazy(() => import("@/pages/admin-verificatio
 const AdminProductDetailPage = lazy(() => import("@/pages/admin-product-detail"));
 const AdminEmployeeDetailPage = lazy(() => import("@/pages/admin-employee-detail"));
 const AcceptInvitationPage = lazy(() => import("@/pages/accept-invitation"));
-const ResetPasswordPage = lazy(() => import("@/pages/reset-password"));
-const VerifyEmailPage = lazy(() => import("@/pages/verify-email"));
 const AdminSignInPage = lazy(() => import("@/pages/admin-sign-in"));
 const OrganisationControlCentrePage = lazy(() => import("@/pages/organization-control-centre"));
 
@@ -73,8 +71,8 @@ export function AppRoutes() {
       <Route path="/auth/register" component={LoginPage} />
       <Route path="/seller/register" component={LoginPage} />
       <Route path="/accept-invitation" component={AcceptInvitationPage} />
-      <Route path="/reset-password" component={ResetPasswordPage} />
-      <Route path="/verify-email" component={VerifyEmailPage} />
+      <Route path="/reset-password" component={LoginPage} />
+      <Route path="/verify-email" component={LoginPage} />
       <Route path="/admin/sign-in" component={AdminSignInPage} />
       <Route path="/dashboard">
         <ProtectedRoute><Dashboard /></ProtectedRoute>

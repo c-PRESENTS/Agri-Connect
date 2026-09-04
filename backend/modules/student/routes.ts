@@ -191,6 +191,11 @@ export async function requireVerifiedStudent(req: Request, res: Response, next: 
 }
 
 export function registerStudentRoutes(app: Express, deps: StudentRouteDeps): void {
+  const legacyStudentAuthRetired = (_req: Request, res: Response) =>
+    res.status(410).json({ error: "Student sign-in now uses Replit Auth", code: "REPLIT_AUTH_REQUIRED" });
+  app.post("/api/student-auth/google", legacyStudentAuthRetired);
+  app.post("/api/student-auth/confirm", legacyStudentAuthRetired);
+
   app.post("/api/student-auth/google", async (req, res) => {
     if (!enabled()) return studentUnavailable(res);
     if (!deps.rateLimit(`student-google:${req.ip}`, 8, 15 * 60_000)) {

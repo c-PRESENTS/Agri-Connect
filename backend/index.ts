@@ -5,7 +5,6 @@ import { registerRoutes } from "./routes";
 import { serveStatic } from "./runtime/static";
 import { createServer } from "http";
 import { setupAuth, registerAuthRoutes } from "./auth";
-import { registerOtpRoutes } from "./otp/routes";
 import { paymentRuntimeConfig } from "./payments/config";
 import { capabilityMonitor } from "./payments/capability-monitor";
 import { providerActivationService } from "./payments/provider-activation-service";
@@ -273,7 +272,6 @@ app.use((req, res, next) => {
     });
   }
   registerAuthRoutes(app);
-  registerOtpRoutes(app);
   registerCurrencyRoutes(app);
 
   app.get("/api/health", (_req, res) => {

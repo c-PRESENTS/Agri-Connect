@@ -1,6 +1,4 @@
-import bcrypt from "bcryptjs";
 import connectPg from "connect-pg-simple";
-import rateLimit from "express-rate-limit";
 import type { Express, Request, RequestHandler, Response } from "express";
 import session from "express-session";
 import { z, ZodError } from "zod";
@@ -8,10 +6,7 @@ import { fromZodError } from "zod-validation-error";
 import { updateProfileSchema, type User } from "@shared/models/auth";
 import { authStorage } from "./storage";
 import { audit } from "../audit";
-import { verifyGoogleToken } from "./google";
-import { recordAccountLoginEvent } from "./login-events";
-import { establishSessionOrMfaChallenge, stampAuthenticatedSession } from "./session-security";
-import { registerAccountSecurityRoutes } from "./security-routes";
+import { registerReplitAuthRoutes } from "./replit";
 import {
   geocodeLocation,
   GeocodingUnavailableError,
@@ -19,22 +14,6 @@ import {
   normalizeLocationQuery,
   reverseGeocodeLocation,
 } from "../location/geocoder";
-
-const loginLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 10,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { message: "Too many login attempts. Try again in 15 minutes." },
-});
-
-const registerLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000,
-  max: 5,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { message: "Too many registration attempts. Try again in an hour." },
-});
 
 declare module "express-session" {
   interface SessionData {
@@ -52,13 +31,6 @@ declare module "express-session" {
   }
 }
 
-const credentialsSchema = z.object({
-  email: z.string().email().transform((value) => value.toLowerCase()),
-  password: z.string().min(8).max(128),
-  name: z.string().min(1).max(120).optional(),
-});
-
-const loginSchema = credentialsSchema.pick({ email: true, password: true });
 const liveLocationSchema = z.object({
   latitude: z.number().min(-90).max(90),
   longitude: z.number().min(-180).max(180),
@@ -146,118 +118,14 @@ function handleAuthError(error: unknown, res: Response): boolean {
 }
 
 export function registerAuthRoutes(app: Express): void {
-  registerAccountSecurityRoutes(app, isAuthenticated);
-  app.post("/api/auth/register", registerLimiter, async (req, res) => {
-    try {
-      const credentials = credentialsSchema.parse(req.body);
-      const existing = await authStorage.getUserByEmail(credentials.email);
-      if (existing) {
-        return res.status(409).json({ message: "An account with this email already exists" });
-      }
-
-      const passwordHash = await bcrypt.hash(credentials.password, 12);
-      const user = await authStorage.createUser({
-        email: credentials.email,
-        passwordHash,
-        name: credentials.name,
-        firstName: credentials.name?.split(" ")[0],
-        lastName: credentials.name?.split(" ").slice(1).join(" ") || null,
-      });
-      await regenerateSessionPreservingGuestCart(req);
-      stampAuthenticatedSession(req, user.id);
-      res.status(201).json(serializeUser(user));
-    } catch (error) {
-      if (handleAuthError(error, res)) return;
-      console.error("Error registering user:", error);
-      res.status(500).json({ message: "Failed to create account" });
-    }
-  });
-
-  app.post("/api/auth/login", loginLimiter, async (req, res) => {
-    try {
-      const credentials = loginSchema.parse(req.body);
-      const user = await authStorage.getUserByEmail(credentials.email);
-      if (!user?.passwordHash) {
-        await recordAccountLoginEvent({ req, email: credentials.email, outcome: "failed", method: "password", failureCode: "INVALID_CREDENTIALS" });
-        return res.status(401).json({ message: "Invalid email or password" });
-      }
-
-      const valid = await bcrypt.compare(credentials.password, user.passwordHash);
-      if (!valid) {
-        await recordAccountLoginEvent({ req, userId: user.id, email: credentials.email, outcome: "failed", method: "password", failureCode: "INVALID_CREDENTIALS" });
-        return res.status(401).json({ message: "Invalid email or password" });
-      }
-
-      if (user.accountStatus !== "active") {
-        await recordAccountLoginEvent({ req, userId: user.id, email: credentials.email, outcome: "denied", method: "password", failureCode: "ACCOUNT_NOT_ACTIVE" });
-        return res.status(403).json({ message: "This account is not active", code: "ACCOUNT_NOT_ACTIVE" });
-      }
-
-      await regenerateSessionPreservingGuestCart(req);
-      if (await establishSessionOrMfaChallenge(req, user.id)) {
-        return res.json({ requiresMfa: true, challengeExpiresInSeconds: 300 });
-      }
-      await recordAccountLoginEvent({ req, userId: user.id, email: credentials.email, outcome: "success", method: "password" });
-      res.json(serializeUser(user));
-    } catch (error) {
-      if (handleAuthError(error, res)) return;
-      console.error("Error logging in:", error);
-      res.status(500).json({ message: "Failed to sign in" });
-    }
-  });
-
-  app.post("/api/auth/google", async (req, res) => {
-    try {
-      const { credential } = req.body;
-      if (!credential || typeof credential !== "string") {
-        return res.status(400).json({ message: "Missing Google credential" });
-      }
-
-      const googleUser = await verifyGoogleToken(credential);
-      let user = await authStorage.getUserByGoogleId(googleUser.googleId);
-
-      if (!user && googleUser.email) {
-        user = await authStorage.getUserByEmail(googleUser.email);
-        if (user) {
-          user = await authStorage.updateProfile(user.id, {
-            googleId: googleUser.googleId,
-            firstName: googleUser.name.split(" ")[0],
-            lastName: googleUser.name.split(" ").slice(1).join(" ") || null,
-            profileImageUrl: googleUser.picture,
-          });
-        }
-      }
-
-      if (!user) {
-        user = await authStorage.createUser({
-          googleId: googleUser.googleId,
-          email: googleUser.email || null,
-          name: googleUser.name,
-          firstName: googleUser.name.split(" ")[0],
-          lastName: googleUser.name.split(" ").slice(1).join(" ") || null,
-          profileImageUrl: googleUser.picture,
-          authMethod: "google",
-          profileComplete: false,
-        });
-      }
-
-      if (user.accountStatus !== "active") {
-        await recordAccountLoginEvent({ req, userId: user.id, email: user.email, outcome: "denied", method: "google", failureCode: "ACCOUNT_NOT_ACTIVE" });
-        return res.status(403).json({ message: "This account is not active", code: "ACCOUNT_NOT_ACTIVE" });
-      }
-
-      // Regenerate session to prevent session fixation.
-      await regenerateSessionPreservingGuestCart(req);
-      if (await establishSessionOrMfaChallenge(req, user.id)) {
-        return res.json({ requiresMfa: true, challengeExpiresInSeconds: 300, isNewUser: false });
-      }
-      await recordAccountLoginEvent({ req, userId: user.id, email: user.email, outcome: "success", method: "google" });
-      res.json({ user: serializeUser(user), isNewUser: !user.profileComplete });
-    } catch (error) {
-      console.error("Error with Google auth:", error);
-      res.status(401).json({ message: "Google authentication failed" });
-    }
-  });
+  registerReplitAuthRoutes(app);
+  const legacyAuthRetired = (_req: Request, res: Response) =>
+    res.status(410).json({ message: "This sign-in method has been replaced by Replit Auth", code: "REPLIT_AUTH_REQUIRED" });
+  app.post("/api/auth/register", legacyAuthRetired);
+  app.post("/api/auth/login", legacyAuthRetired);
+  app.post("/api/auth/google", legacyAuthRetired);
+  app.post("/api/auth/otp/send", legacyAuthRetired);
+  app.post("/api/auth/otp/verify", legacyAuthRetired);
 
   app.post("/api/auth/logout", (req, res) => {
     req.session.destroy((error) => {

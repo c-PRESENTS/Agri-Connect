@@ -1,1 +1,2 @@
 - [Schema setup](schema-setup.md) — A fresh development database needs both current Drizzle tables and selected legacy core migrations; avoid blindly replaying overlapping SQL.
+- [Replit identity linking](replit-identity-linking.md) — Link verified Replit emails to existing local users; never replace business-profile IDs or derive application roles from OIDC claims.
