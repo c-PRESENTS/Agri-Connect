@@ -14,3 +14,9 @@ Use one smart login page for every account type and route all legacy sign-in URL
 **Why:** Separate marketplace, student, and organisation login pages imply different identity systems and can expose an organisation entry point to unapproved users.
 
 **How to apply:** Preserve return destinations through the unified login route, but never hardcode authorised emails in the frontend or infer organisation access from email domains.
+
+Replit's ID token may not contain the complete verified-email profile. When the token lacks the email or verification claim, retrieve the profile from Replit's OIDC UserInfo endpoint using the access token, then apply the same verified-email requirement.
+
+**Why:** Rejecting solely from incomplete ID-token claims causes valid Replit callbacks to be recorded as `IDENTITY_NOT_VERIFIED`.
+
+**How to apply:** Trust only verified claims returned by the configured Replit OIDC issuer; do not accept a missing verification claim or bypass local identity-link conflict checks.
