@@ -47,6 +47,10 @@ function requestedRole(value: unknown): "buyer" | "farmer" {
   return value === "farmer" || value === "seller" ? "farmer" : "buyer";
 }
 
+function isVerifiedEmailClaim(value: unknown): boolean {
+  return value === true || value === "true";
+}
+
 function callbackUrl(req: Request): string {
   const configuredDomain = process.env.REPLIT_DOMAINS?.split(",")[0]?.trim();
   if (configuredDomain) return `https://${configuredDomain}/api/auth/replit/callback`;
@@ -85,7 +89,7 @@ function isTestIssuer(): boolean {
 async function resolveUser(claims: ReplitClaims, role: "buyer" | "farmer") {
   const replitId = stringClaim(claims.sub);
   const email = stringClaim(claims.email)?.toLowerCase();
-  if (!replitId || !email || claims.email_verified !== true) return null;
+  if (!replitId || !email || !isVerifiedEmailClaim(claims.email_verified)) return null;
 
   let user = await authStorage.getUserByReplitId(replitId);
   if (user && user.email?.toLowerCase() !== email) return null;
@@ -168,7 +172,22 @@ export function registerReplitAuthRoutes(app: Express): void {
         },
         { redirect_uri: callbackUrl(req) },
       );
-      const user = await resolveUser((tokens.claims() as ReplitClaims | undefined) ?? {}, pending.role);
+      const tokenClaims = ((tokens.claims() as ReplitClaims | undefined) ?? {});
+      let claims = tokenClaims;
+      const tokenSubject = stringClaim(tokenClaims.sub);
+      if (
+        tokenSubject &&
+        tokens.access_token &&
+        (!stringClaim(tokenClaims.email) || !isVerifiedEmailClaim(tokenClaims.email_verified))
+      ) {
+        try {
+          const userInfoClaims = await oidc.fetchUserInfo(configuration, tokens.access_token, tokenSubject);
+          claims = { ...tokenClaims, ...(userInfoClaims as ReplitClaims) };
+        } catch (userInfoError) {
+          console.warn("Unable to fetch Replit verified profile claims:", userInfoError instanceof Error ? userInfoError.message : "unknown error");
+        }
+      }
+      const user = await resolveUser(claims, pending.role);
       if (!user) {
         await recordAccountLoginEvent({ req, outcome: "denied", method: "replit", failureCode: "IDENTITY_NOT_VERIFIED" });
         return res.redirect(`/login?returnTo=${encodeURIComponent(destination)}&error=identity-not-verified`);
