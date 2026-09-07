@@ -6,6 +6,7 @@ import { usePageTranslation } from "@/hooks/use-page-translation";
 import { SeoManager } from "@/components/seo-manager";
 import { AppRoutes } from "@/app/routes";
 import { AppShell } from "@/app/shell";
+import { CookieConsentBanner } from "@/components/cookie-consent-banner";
 import { Loader2 } from "lucide-react";
 import { useLocation } from "wouter";
 
@@ -13,7 +14,6 @@ const AIChatAssistant = lazy(() => import("@/components/ai-chat-assistant").then
 const ProfileWizard = lazy(() => import("@/components/profile-wizard").then((module) => ({ default: module.ProfileWizard })));
 const CompareBar = lazy(() => import("@/components/compare-bar").then((module) => ({ default: module.CompareBar })));
 const AccessibilityToolbar = lazy(() => import("@/components/accessibility-toolbar").then((module) => ({ default: module.AccessibilityToolbar })));
-const CookieConsentBanner = lazy(() => import("@/components/cookie-consent-banner").then((module) => ({ default: module.CookieConsentBanner })));
 const InstallPrompt = lazy(() => import("@/components/install-prompt").then((module) => ({ default: module.InstallPrompt })));
 
 const RTL_LANGS = new Set(["ar", "ur", "fa", "he"]);
