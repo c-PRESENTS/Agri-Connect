@@ -37,3 +37,8 @@ externalPort = 80
 [userenv]
 
 [userenv.shared]
+
+[deployment]
+deploymentTarget = "autoscale"
+run = ["npm", "start"]
+build = ["npm", "run", "build"]
