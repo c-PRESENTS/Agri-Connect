@@ -48,6 +48,11 @@ import { useCurrency } from "@/contexts/currency-context";
 import { useAuth } from "@/hooks/use-auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { ShareCareListing, ShareCareSummary } from "@shared/schema";
+import {
+  MAP_TILE_REFERRER_POLICY,
+  OPENSTREETMAP_ATTRIBUTION,
+  OPENSTREETMAP_TILE_URL,
+} from "@/lib/map-tiles";
 
 function InvalidateSizeOnMount() {
   const map = useMap();
@@ -291,8 +296,9 @@ export default function ShareCarePage() {
                         key={`map-${shareItems.map((item) => `${item.id}:${item.latitude}:${item.longitude}`).join("|")}`}
                       >
                         <TileLayer
-                          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-                          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                          attribution={OPENSTREETMAP_ATTRIBUTION}
+                          url={OPENSTREETMAP_TILE_URL}
+                          referrerPolicy={MAP_TILE_REFERRER_POLICY}
                         />
                         <InvalidateSizeOnMount />
                         {shareItems.map((item) => (

@@ -40,6 +40,11 @@ import type { Product, LocalNeed } from "@shared/schema";
 import { FavoriteProductButton } from "@/components/favorite-product-button";
 import { useCurrency } from "@/contexts/currency-context";
 import { useLiveLocation } from "@/contexts/live-location-context";
+import {
+  MAP_TILE_REFERRER_POLICY,
+  OPENSTREETMAP_ATTRIBUTION,
+  OPENSTREETMAP_TILE_URL,
+} from "@/lib/map-tiles";
 
 delete (L.Icon.Default.prototype as any)._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -105,7 +110,7 @@ const userIcon = L.divIcon({
 });
 
 const TILE_LAYERS = {
-  standard: { url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", attribution: '© <a href="https://osm.org">OpenStreetMap</a>', label: "Standard", icon: Map },
+  standard: { url: OPENSTREETMAP_TILE_URL, attribution: OPENSTREETMAP_ATTRIBUTION, label: "Standard", icon: Map },
   satellite: { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", attribution: "© Esri", label: "Satellite", icon: Satellite },
   terrain: { url: "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", attribution: '© <a href="https://opentopomap.org">OpenTopoMap</a>', label: "Terrain / 3D", icon: Mountain },
   hybrid: { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}", attribution: "© Esri", label: "Hybrid Topo", icon: Globe },
@@ -828,7 +833,7 @@ export default function SmartMapPage() {
             </div>
           )}
           <MapContainer center={[52.3, -1.0]} zoom={7} style={{ width: "100%", height: "100%" }} zoomControl={false} ref={mapRef as any} doubleClickZoom={false}>
-            <TileLayer key={activeLayer} url={TILE_LAYERS[activeLayer].url} attribution={TILE_LAYERS[activeLayer].attribution} maxZoom={19} />
+            <TileLayer key={activeLayer} url={TILE_LAYERS[activeLayer].url} attribution={TILE_LAYERS[activeLayer].attribution} referrerPolicy={MAP_TILE_REFERRER_POLICY} maxZoom={19} />
             <InvalidateSizeOnMount />
             <DrawController mode={drawMode} onPoint={handleDrawPoint} onUndo={handleUndoPoint} />
             <FlyToLocation location={flyTo} />

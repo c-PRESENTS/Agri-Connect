@@ -48,6 +48,9 @@ const configuredMapTileOrigin = (() => {
 })();
 
 app.use(helmet({
+  // Public map tile providers require a valid Referer to identify browser
+  // traffic. Send only the origin to external services, not the full route.
+  referrerPolicy: { policy: "strict-origin-when-cross-origin" },
   // Google and payment-provider popup SDKs communicate with their opener by
   // postMessage. Apply the popup-compatible policy consistently in development
   // and production so localhost does not inherit the browser's stricter

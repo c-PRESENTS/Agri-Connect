@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import { MapContainer, Marker, Popup, TileLayer, useMap } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { MAP_TILE_REFERRER_POLICY } from "@/lib/map-tiles";
 
 export type MarketplaceMarker = {
   sellerId: string;
@@ -50,7 +51,7 @@ export function MarketplaceResultsMap({ markers, center, tileUrl, attribution, p
   }
   return (
     <MapContainer center={center} zoom={8} className="h-full min-h-[300px] w-full" scrollWheelZoom>
-      <TileLayer url={tileUrl} attribution={attribution} />
+      <TileLayer url={tileUrl} attribution={attribution} referrerPolicy={MAP_TILE_REFERRER_POLICY} />
       <FitMarkers key={signature} markers={markers} fallback={center} />
       {markers.map((marker) => (
         <Marker key={marker.sellerId} position={[marker.latitude, marker.longitude]} icon={sellerIcon} eventHandlers={{ click: () => onSellerSelect(marker.sellerId) }}>

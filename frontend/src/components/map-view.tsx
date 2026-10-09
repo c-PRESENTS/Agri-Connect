@@ -26,6 +26,11 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import type { Product } from "@shared/schema";
 import { useCurrency } from "@/contexts/currency-context";
 import { FavoriteProductButton } from "@/components/favorite-product-button";
+import {
+  getOpenStreetMapTileUrl,
+  MAP_TILE_REFERRER_POLICY,
+  OPENSTREETMAP_ATTRIBUTION,
+} from "@/lib/map-tiles";
 
 interface MapViewProps {
   products: Product[];
@@ -318,7 +323,7 @@ export function MapView({ products, onFarmerClick, autoLocate = true, compact = 
         while (tileX >= scale) tileX -= scale;
         
         if (tileY >= 0 && tileY < scale) {
-          const url = `https://tile.openstreetmap.org/${zoom}/${tileX}/${tileY}.png`;
+          const url = getOpenStreetMapTileUrl(zoom, tileX, tileY);
           
           const left = containerWidth / 2 + (dx * tileSize) - offsetX;
           const top = containerHeight / 2 + (dy * tileSize) - offsetY;
@@ -388,6 +393,7 @@ export function MapView({ products, onFarmerClick, autoLocate = true, compact = 
               key={tile.key}
               src={tile.url}
               alt=""
+              referrerPolicy={MAP_TILE_REFERRER_POLICY}
               className="absolute w-64 h-64 object-cover pointer-events-none"
               style={{
                 left: tile.left,
@@ -398,6 +404,14 @@ export function MapView({ products, onFarmerClick, autoLocate = true, compact = 
             />
           ))}
         </div>
+        <a
+          href="https://www.openstreetmap.org/copyright"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="absolute bottom-1 right-1 z-20 rounded bg-white/85 px-1.5 py-0.5 text-[10px] leading-4 text-slate-700 shadow-sm"
+        >
+          {OPENSTREETMAP_ATTRIBUTION.replace(/<[^>]+>/g, "").replace("&copy;", "©")}
+        </a>
 
         {userLocation && (
           <div 

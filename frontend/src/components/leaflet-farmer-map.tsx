@@ -19,6 +19,11 @@ import { sampleLandListings } from "@/lib/logistics-data";
 import { apiRequest } from "@/lib/queryClient";
 import { useCurrency } from "@/contexts/currency-context";
 import { useLiveLocation } from "@/contexts/live-location-context";
+import {
+  MAP_TILE_REFERRER_POLICY,
+  OPENSTREETMAP_ATTRIBUTION,
+  OPENSTREETMAP_TILE_URL,
+} from "@/lib/map-tiles";
 
 delete (L.Icon.Default.prototype as any)._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -28,7 +33,7 @@ L.Icon.Default.mergeOptions({
 });
 
 const TILE_LAYERS = {
-  standard: { url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", attribution: "© OpenStreetMap", icon: Map },
+  standard: { url: OPENSTREETMAP_TILE_URL, attribution: OPENSTREETMAP_ATTRIBUTION, icon: Map },
   satellite: { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", attribution: "© Esri", icon: Satellite },
   terrain: { url: "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", attribution: "© OpenTopoMap", icon: Mountain },
   hybrid: { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}", attribution: "© Esri", icon: Globe },
@@ -588,8 +593,8 @@ export function LeafletFarmerMap({
       )}
 
       {/* ── MAP ── */}
-      <MapContainer center={safeCenter} zoom={safeInitialZoom} style={{ width: "100%", height: "100%" }} zoomControl={false} attributionControl={false} scrollWheelZoom={false}>
-        <TileLayer key={activeLayer} url={currentTile.url} attribution={currentTile.attribution} maxZoom={19} />
+      <MapContainer center={safeCenter} zoom={safeInitialZoom} style={{ width: "100%", height: "100%" }} zoomControl={false} scrollWheelZoom={false}>
+        <TileLayer key={activeLayer} url={currentTile.url} attribution={currentTile.attribution} referrerPolicy={MAP_TILE_REFERRER_POLICY} maxZoom={19} />
         <MapController flyTo={flyTo} />
         <InvalidateSizeOnMount />
         {(() => {
