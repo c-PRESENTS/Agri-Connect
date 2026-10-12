@@ -197,6 +197,15 @@ test.describe("organisation RBAC foundation", () => {
     await expect(page).toHaveURL(/\/login\?returnTo=%2Foperator/);
   });
 
+  test("unified Replit login preserves legacy and organisation return destinations", async ({ page }) => {
+    await page.goto("/login?next=%2Fcheckout");
+    await expect(page.getByTestId("login-btn")).toHaveAttribute("href", /returnTo=%2Fcheckout/);
+
+    await page.goto("/admin/sign-in?returnTo=%2Fadmin%2Foverview");
+    await expect(page).toHaveURL(/\/login\?returnTo=%2Fadmin%2Foverview/);
+    await expect(page.getByTestId("login-btn")).toHaveAttribute("href", /returnTo=%2Fadmin%2Foverview/);
+  });
+
   test("renders forbidden, loading, and authorised operator states", async ({ page }) => {
     test.skip(
       !hasTestAccount("BUYER") || !hasTestAccount("ADMIN"),

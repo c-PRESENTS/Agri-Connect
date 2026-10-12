@@ -1,3 +1,4 @@
 - [Schema setup](schema-setup.md) — A fresh development database needs both current Drizzle tables and selected legacy core migrations; avoid blindly replaying overlapping SQL.
 - [Replit identity linking](replit-identity-linking.md) — Link verified Replit emails to existing local users; never replace business-profile IDs or derive application roles from OIDC claims.
 - [Dietary plan integrity](dietary-plan-integrity.md) — Preserve strict diet/cart integrity and validate Dietary UI against its supplied reference rather than approximating it.
+- [Browser-test runtime](browser-test-runtime.md) — A working Replit preview screenshot does not mean the workspace has the browser binary needed by Playwright E2E.

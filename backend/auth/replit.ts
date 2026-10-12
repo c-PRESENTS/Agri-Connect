@@ -5,6 +5,7 @@ import { recordAccountLoginEvent } from "./login-events";
 import { regenerateSessionPreservingGuestCart } from "./index";
 import { stampAuthenticatedSession } from "./session-security";
 import { ensureBootstrapSuperAdmins, getPlatformAdminAccess, recordAdminAuditEvent } from "../organisations/repository";
+import { getSafeAppReturnPath } from "@shared/auth-navigation";
 
 type ReplitClaims = {
   sub?: unknown;
@@ -38,9 +39,7 @@ function stringClaim(value: unknown): string | null {
 }
 
 function safeDestination(value: unknown): string {
-  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//")
-    ? value
-    : "/";
+  return getSafeAppReturnPath(value);
 }
 
 function requestedRole(value: unknown): "buyer" | "farmer" {

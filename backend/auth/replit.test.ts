@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { isVerifiedEmailClaim } from "./replit";
+import { getSafeAppReturnPath } from "../../shared/auth-navigation";
+import { getLoginReturnPath } from "../../frontend/src/lib/auth-utils";
 
 test("accepts an omitted Replit email verification claim", () => {
   assert.equal(isVerifiedEmailClaim(undefined), true);
@@ -17,4 +19,30 @@ test("rejects explicit negative or malformed verification claims", () => {
   assert.equal(isVerifiedEmailClaim("false"), false);
   assert.equal(isVerifiedEmailClaim(1), false);
   assert.equal(isVerifiedEmailClaim("yes"), false);
+});
+
+test("preserves safe in-app login destinations including query and hash", () => {
+  assert.equal(
+    getSafeAppReturnPath("/checkout?step=payment#details"),
+    "/checkout?step=payment#details",
+  );
+});
+
+test("rejects external, scheme-relative, and backslash-normalized login destinations", () => {
+  assert.equal(getSafeAppReturnPath("https://example.com/private"), "/");
+  assert.equal(getSafeAppReturnPath("//example.com/private"), "/");
+  assert.equal(getSafeAppReturnPath("/\\example.com/private"), "/");
+  assert.equal(getSafeAppReturnPath("/checkout", "/seller"), "/checkout");
+});
+
+test("login restores both current and legacy destination parameters safely", () => {
+  assert.equal(getLoginReturnPath(new URLSearchParams("next=%2Fcheckout")), "/checkout");
+  assert.equal(
+    getLoginReturnPath(new URLSearchParams("returnTo=%2Fadmin%2Foverview&next=%2Fcheckout")),
+    "/admin/overview",
+  );
+  assert.equal(
+    getLoginReturnPath(new URLSearchParams("next=%2F%5Cexample.com"), "/seller"),
+    "/seller",
+  );
 });

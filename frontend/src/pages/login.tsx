@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { ArrowRight, LockKeyhole, ShieldCheck, Sprout, Truck } from "lucide-react";
 import { useLocation, useSearch } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
-import { getSafeReturnPath } from "@/lib/auth-utils";
+import { getLoginReturnPath } from "@/lib/auth-utils";
 import { AgriConnectLogo } from "@/components/agri-connect-logo";
 
 const errorMessages: Record<string, string> = {
@@ -19,7 +19,7 @@ export default function LoginPage() {
   const [, setLocation] = useLocation();
   const { isAuthenticated, isLoading } = useAuth();
   const role = search.get("role") === "farmer" || search.get("role") === "seller" ? "farmer" : "buyer";
-  const returnTo = getSafeReturnPath(search.get("returnTo"), role === "farmer" ? "/seller" : "/");
+  const returnTo = getLoginReturnPath(search, role === "farmer" ? "/seller" : "/");
   const error = errorMessages[search.get("error") ?? ""];
   const signInUrl = `/api/auth/replit/login?returnTo=${encodeURIComponent(returnTo)}&role=${role}`;
 
