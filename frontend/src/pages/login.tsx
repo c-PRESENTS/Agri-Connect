@@ -11,6 +11,7 @@ const errorMessages: Record<string, string> = {
   "identity-not-verified": "Your Replit account did not provide a verified email. Verify the email on the Replit account you are using, then try again.",
   "account-not-active": "This AgriConnect account is not active.",
   "not-approved": "This account is signed in, but its verified email does not have active Organisation Control Centre access.",
+  "sign-in-cancelled": "Replit did not approve the sign-in. Try again and approve the request if prompted.",
   "sign-in-failed": "We could not complete Replit sign-in. Please try again.",
 };
 

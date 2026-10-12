@@ -54,6 +54,15 @@ export function isVerifiedEmailClaim(value: unknown): boolean {
   return value === undefined || value === null || value === true || value === "true";
 }
 
+export function isReplitAuthorizationDenied(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "error" in error &&
+    (error as { error?: unknown }).error === "access_denied"
+  );
+}
+
 function describeEmailVerificationClaim(value: unknown): "missing" | "true" | "false" | "invalid" {
   if (value === undefined || value === null) return "missing";
   if (value === true || value === "true") return "true";
@@ -240,6 +249,10 @@ export function registerReplitAuthRoutes(app: Express): void {
       }
       return res.redirect(destination);
     } catch (error) {
+      if (isReplitAuthorizationDenied(error)) {
+        console.info("Replit sign-in was not approved by the user.");
+        return res.redirect(`/login?returnTo=${encodeURIComponent(destination)}&error=sign-in-cancelled`);
+      }
       console.error("Unable to complete Replit sign-in:", error);
       return res.redirect(`/login?returnTo=${encodeURIComponent(destination)}&error=sign-in-failed`);
     }

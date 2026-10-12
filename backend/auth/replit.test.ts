@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isVerifiedEmailClaim } from "./replit";
+import { isReplitAuthorizationDenied, isVerifiedEmailClaim } from "./replit";
 import { getSafeAppReturnPath } from "../../shared/auth-navigation";
 import { getLoginReturnPath } from "../../frontend/src/lib/auth-utils";
 
@@ -19,6 +19,13 @@ test("rejects explicit negative or malformed verification claims", () => {
   assert.equal(isVerifiedEmailClaim("false"), false);
   assert.equal(isVerifiedEmailClaim(1), false);
   assert.equal(isVerifiedEmailClaim("yes"), false);
+});
+
+test("recognizes a user-declined Replit authorization without treating it as an app crash", () => {
+  assert.equal(isReplitAuthorizationDenied({ error: "access_denied" }), true);
+  assert.equal(isReplitAuthorizationDenied({ error: "invalid_grant" }), false);
+  assert.equal(isReplitAuthorizationDenied(new Error("request failed")), false);
+  assert.equal(isReplitAuthorizationDenied(null), false);
 });
 
 test("preserves safe in-app login destinations including query and hash", () => {
