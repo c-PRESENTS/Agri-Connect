@@ -288,6 +288,14 @@ app.use((req, res, next) => {
     });
   });
 
+  app.get("/deck", (_req, res) => {
+    res.redirect(302, "https://drive.google.com/file/d/11_-CNErFvz7eh4p1slntLw8PVNRV0WCx/view?usp=sharing");
+  });
+
+  app.get("/linkedin", (_req, res) => {
+    res.redirect(302, "https://www.linkedin.com/in/kalaiselvan-v-agri/");
+  });
+
   await registerRoutes(httpServer, app);
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
