@@ -15,10 +15,10 @@ import {
 import { resolveProductImageForProduct } from "@/lib/product-images";
 import { getPublicLocationLabel, hasValidCoordinates, hasValidPublicCoordinates } from "@/lib/public-map-location";
 import type { Product, LocalNeed } from "@shared/schema";
-import { sampleLandListings } from "@/lib/logistics-data";
 import { apiRequest } from "@/lib/queryClient";
 import { useCurrency } from "@/contexts/currency-context";
 import { useLiveLocation } from "@/contexts/live-location-context";
+import { useMapLandListings } from "@/hooks/use-map-land-listings";
 import {
   MAP_TILE_REFERRER_POLICY,
   OPENSTREETMAP_ATTRIBUTION,
@@ -290,10 +290,16 @@ export function LeafletFarmerMap({
   const [_showFarmers, _setShowFarmers] = useState(true);
   const [_showNeeds, _setShowNeeds] = useState(true);
   const [_showHeatmap, _setShowHeatmap] = useState(false);
+  const [_showLand, _setShowLand] = useState(false);
   const showFarmers = mapOverlays !== undefined ? (mapOverlays.farmers ?? true) : _showFarmers;
   const showNeeds = mapOverlays !== undefined ? (mapOverlays.needs ?? false) : _showNeeds;
   const showHeatmap = mapOverlays !== undefined ? (mapOverlays.heatmap ?? false) : _showHeatmap;
-  const showLand = mapOverlays !== undefined ? (mapOverlays.land ?? false) : false;
+  const showLand = mapOverlays !== undefined ? (mapOverlays.land ?? false) : _showLand;
+  const {
+    listings: landListings,
+    isLoading: landListingsLoading,
+    isError: landListingsError,
+  } = useMapLandListings();
   const [userPos, setUserPos] = useState<[number, number] | null>(null);
   const [userAccuracy, setUserAccuracy] = useState<number | null>(null);
   const [userHeading, setUserHeading] = useState<number | null>(null);
@@ -526,6 +532,12 @@ export function LeafletFarmerMap({
             <BarChart3 className="h-3 w-3" />
             <span className="hidden sm:inline">{t("map.heatmap_legend")}</span>
           </button>
+          <button onClick={() => _setShowLand(v => !v)} data-testid="toggle-land"
+            aria-pressed={showLand}
+            className={`flex items-center gap-1 px-2 py-1.5 rounded-xl text-[9px] font-bold border shadow-sm transition-all backdrop-blur-md ${showLand ? "bg-emerald-100 border-emerald-300 text-emerald-700 dark:bg-emerald-900/60 dark:border-emerald-600 dark:text-emerald-300" : "bg-background/90 border-border/60 text-muted-foreground"}`}>
+            <Landmark className="h-3 w-3" />
+            <span className="hidden sm:inline">{t("map.land_listings", "Land")} ({landListings.length})</span>
+          </button>
         </div>
       </div>
 
@@ -721,30 +733,32 @@ export function LeafletFarmerMap({
         ))}
 
         {/* Land & Lots markers */}
-        {showLand && sampleLandListings.map(land => (
-          <Marker key={land.id} position={[land.latitude, land.longitude]} icon={makeLandIcon()}>
+        {showLand && landListings.map(land => (
+          <Marker key={`${land.category}-${land.id}`} position={[land.latitude, land.longitude]} icon={makeLandIcon()}>
             <Popup minWidth={230} maxWidth={270}>
               <div className="p-0.5">
                 <div className="flex items-center justify-between mb-1.5">
-                  <Badge className="text-[9px] bg-emerald-600 text-white font-bold uppercase">{land.type} Land</Badge>
-                  <span className="text-[11px] font-black text-emerald-700 dark:text-emerald-300">£{land.rentPerMonth}/mo</span>
+                  <Badge className="text-[9px] bg-emerald-600 text-white font-bold uppercase">{land.category}</Badge>
+                  <span className="text-[11px] font-black text-emerald-700 dark:text-emerald-300">
+                    {format(land.amount, { sourceCurrency: "GBP" })}
+                    {land.amountKind === "monthly" ? "/mo" : land.amountKind === "minimum" ? " min." : ""}
+                  </span>
                 </div>
                 <div className="font-bold text-sm leading-snug mb-1">{land.title}</div>
                 <div className="flex items-center gap-1 text-[10px] text-muted-foreground mb-1">
                   <MapPin className="h-3 w-3 text-emerald-600" />
                   <span>{land.location}</span>
                   <span>·</span>
-                  <span className="font-bold text-foreground">{land.area} {land.areaUnit}</span>
+                  <span className="font-bold text-foreground">{land.areaLabel}</span>
                 </div>
                 <div className="text-[10px] text-muted-foreground line-clamp-2 mb-2">
                   {land.description}
                 </div>
-                <a
-                  href={`/land-leasing?id=${land.id}`}
-                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold py-1.5 rounded-lg transition-colors flex items-center justify-center gap-1"
-                >
-                  <Landmark className="h-3 w-3" /> View Land Details
-                </a>
+                {land.facts.length > 0 && (
+                  <div className="space-y-0.5 border-t pt-1.5 text-[10px] text-muted-foreground">
+                    {land.facts.map((fact) => <div key={fact}>{fact}</div>)}
+                  </div>
+                )}
               </div>
             </Popup>
           </Marker>
@@ -789,6 +803,17 @@ export function LeafletFarmerMap({
           </Marker>
         )}
       </MapContainer>
+
+      {showLand && landListingsError && (
+        <div role="status" className="absolute left-1/2 top-14 z-[1100] -translate-x-1/2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-[11px] font-medium text-red-800 shadow-lg dark:border-red-700 dark:bg-red-950 dark:text-red-200">
+          {t("map.land_listings_load_failed", "Land listings could not be loaded. Try again shortly.")}
+        </div>
+      )}
+      {showLand && !landListingsLoading && !landListingsError && landListings.length === 0 && (
+        <div role="status" className="absolute left-1/2 top-14 z-[1100] -translate-x-1/2 rounded-lg border border-border bg-background/95 px-3 py-2 text-[11px] font-medium text-muted-foreground shadow-lg">
+          {t("map.no_land_listings", "No land listings with public map locations are available.")}
+        </div>
+      )}
 
       {/* ── BOTTOM STATUS BAR ── */}
       {showControls && (

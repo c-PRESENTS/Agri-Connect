@@ -12,6 +12,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { SafeProductImage } from "@/components/safe-product-image";
 import { MapPin, Star, Store, Navigation, Layers } from "lucide-react";
 import { resolveProductImageForProduct } from "@/lib/product-images";
+import { hasValidPublicCoordinates } from "@/lib/public-map-location";
 import type { Product } from "@shared/schema";
 import { useCurrency } from "@/contexts/currency-context";
 import {
@@ -62,7 +63,7 @@ interface SellerGroup {
 function groupBySeller(products: Product[]): SellerGroup[] {
   const map = new Map<string, SellerGroup>();
   for (const p of products) {
-    if (!p.farmerLatitude || !p.farmerLongitude) continue;
+    if (!hasValidPublicCoordinates(p.farmerLatitude, p.farmerLongitude)) continue;
     const existing = map.get(p.farmerId);
     if (existing) {
       existing.products.push(p);

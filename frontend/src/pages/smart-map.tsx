@@ -12,7 +12,7 @@ import {
   Clock, Users, ShoppingBag, ChevronRight, ChevronLeft, ChevronDown,
   RefreshCw, FileText, Globe, Crosshair, Radio, Wheat, Package,
   Star, Leaf, AlertTriangle, Store, ShieldCheck, Filter, SlidersHorizontal,
-  Globe2, Loader2, CheckCircle2, Building2
+  Globe2, Loader2, CheckCircle2, Building2, Landmark
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -45,6 +45,7 @@ import {
   OPENSTREETMAP_ATTRIBUTION,
   OPENSTREETMAP_TILE_URL,
 } from "@/lib/map-tiles";
+import { useMapLandListings } from "@/hooks/use-map-land-listings";
 
 delete (L.Icon.Default.prototype as any)._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -212,6 +213,7 @@ export default function SmartMapPage() {
   const [showHeatmap, setShowHeatmap] = useState(false);
   const [showDemand, setShowDemand] = useState(true);
   const [showFarmers, setShowFarmers] = useState(true);
+  const [showLandLayer, setShowLandLayer] = useState(false);
   const [showSurveyLayer, setShowSurveyLayer] = useState(false);
   const [showIrrigationLayer, setShowIrrigationLayer] = useState(false);
   const [drawMode, setDrawMode] = useState<DrawMode>("none");
@@ -421,6 +423,11 @@ export default function SmartMapPage() {
 
   const { data: products = [] } = useQuery<Product[]>({ queryKey: ["/api/products"] });
   const { data: localNeeds = [], refetch: refetchNeeds } = useQuery<LocalNeed[]>({ queryKey: ["/api/local-needs"] });
+  const {
+    listings: mapLandListings,
+    isLoading: landListingsLoading,
+    isError: landListingsError,
+  } = useMapLandListings();
   const activeProducts = products.filter((product) => product.stock > 0);
 
   const postNeedMutation = useMutation({
@@ -497,6 +504,14 @@ export default function SmartMapPage() {
     .filter(p => isWithinRadius(p._distanceKm, nearbyRadius))
     .sort((a, b) => a._distanceKm - b._distanceKm);
 
+  const nearbyLandListings = mapLandListings
+    .map((listing) => ({
+      ...listing,
+      _distanceKm: distanceKm(refPoint, [listing.latitude, listing.longitude]),
+    }))
+    .filter((listing) => isWithinRadius(listing._distanceKm, nearbyRadius))
+    .sort((a, b) => a._distanceKm - b._distanceKm);
+
   const nearbyAll = [
     ...sortedFarmerMarkers.map((farmer) => ({
       id: `farmer-${farmer.id}`,
@@ -518,6 +533,16 @@ export default function SmartMapPage() {
       longitude: need.longitude,
       detail: `Needs ${need.quantity} ${need.unit} ${need.productName}`,
     })),
+    ...nearbyLandListings.map((listing) => ({
+      id: `land-${listing.category}-${listing.id}`,
+      kind: "land" as const,
+      name: listing.title,
+      location: listing.location,
+      distanceKm: listing._distanceKm,
+      latitude: listing.latitude,
+      longitude: listing.longitude,
+      detail: `${listing.areaLabel} · ${listing.category}`,
+    })),
   ].sort((first, second) => first.distanceKm - second.distanceKm);
 
   const handleNearbyRadiusChange = useCallback((value: string) => {
@@ -534,6 +559,7 @@ export default function SmartMapPage() {
       const allLocations: [number, number][] = [
         ...farmerMarkers.map((farmer) => [farmer.latitude, farmer.longitude] as [number, number]),
         ...validLocalNeeds.map((need) => [need.latitude, need.longitude] as [number, number]),
+        ...mapLandListings.map((listing) => [listing.latitude, listing.longitude] as [number, number]),
       ];
       if (allLocations.length > 0) {
         map.fitBounds(L.latLngBounds(allLocations), {
@@ -556,7 +582,7 @@ export default function SmartMapPage() {
       duration: 0.6,
       padding: [36, 36],
     });
-  }, [farmerMarkers, mapCenter, userLocation, validLocalNeeds]);
+  }, [farmerMarkers, mapCenter, userLocation, validLocalNeeds, mapLandListings]);
 
   useEffect(() => {
     const requestedFarmerId = new URLSearchParams(routeSearch).get("farmer");
@@ -691,6 +717,7 @@ export default function SmartMapPage() {
               {[
                 { label: t('map.tab_farmers'), state: showFarmers, set: setShowFarmers, color: "text-green-600", icon: Users },
                 { label: t('map.demand_pins'), state: showDemand, set: setShowDemand, color: "text-amber-600", icon: ShoppingBag },
+                { label: `${t("map.land_listings", "Land listings")} (${nearbyLandListings.length})`, state: showLandLayer, set: setShowLandLayer, color: "text-emerald-600", icon: Landmark },
                 { label: t('map.heatmap_legend'), state: showHeatmap, set: setShowHeatmap, color: "text-red-500", icon: BarChart3 },
                 { label: t('map.survey_layer'), state: showSurveyLayer, set: setShowSurveyLayer, color: "text-purple-600", icon: FileText },
                 { label: t('map.irrigation_legend'), state: showIrrigationLayer, set: setShowIrrigationLayer, color: "text-blue-500", icon: Droplets },
@@ -910,6 +937,43 @@ export default function SmartMapPage() {
               </Marker>
             ))}
 
+            {showLandLayer && nearbyLandListings.map((listing) => (
+              <Marker
+                key={`land-${listing.category}-${listing.id}`}
+                position={[listing.latitude, listing.longitude]}
+                icon={L.divIcon({
+                  className: "",
+                  html: '<div style="width:32px;height:32px;border-radius:9px;background:#059669;border:2px solid white;box-shadow:0 2px 8px rgba(0,0,0,.28);display:grid;place-items:center;color:white"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/></svg></div>',
+                  iconSize: [32, 32],
+                  iconAnchor: [16, 32],
+                  popupAnchor: [0, -34],
+                })}
+              >
+                <Popup minWidth={220}>
+                  <div className="space-y-1.5 p-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <strong className="text-sm leading-tight">{listing.title}</strong>
+                      <Badge className="shrink-0 bg-emerald-600 text-[9px] uppercase text-white">{listing.category}</Badge>
+                    </div>
+                    <div className="text-xs text-muted-foreground">{listing.location} · {listing.areaLabel}</div>
+                    <div className="text-sm font-black text-emerald-700 dark:text-emerald-400">
+                      {format(listing.amount, { sourceCurrency: "GBP" })}
+                      {listing.amountKind === "monthly" ? "/month" : listing.amountKind === "minimum" ? " minimum" : ""}
+                    </div>
+                    <p className="text-xs text-muted-foreground">{listing.description}</p>
+                    {listing.facts.length > 0 && (
+                      <ul className="border-t pt-1.5 text-[10px] text-muted-foreground">
+                        {listing.facts.map((fact) => <li key={fact}>{fact}</li>)}
+                      </ul>
+                    )}
+                    <p className="text-[10px] font-semibold text-primary">
+                      {listing._distanceKm < 1 ? `${Math.round(listing._distanceKm * 1000)} m` : `${listing._distanceKm.toFixed(1)} km`} away
+                    </p>
+                  </div>
+                </Popup>
+              </Marker>
+            ))}
+
             {/* Approved Marketplace Seller Markers */}
             {(rightPanel === "marketplace" || rightPanel === "all") && marketData?.markers?.map((marker) => (
               <Marker
@@ -984,6 +1048,7 @@ export default function SmartMapPage() {
             {showFarmers && <div className="flex items-center gap-2.5 font-bold"><div className="w-3.5 h-3.5 rounded-full bg-gray-400 border border-white shadow-xs" /><span>Offline</span></div>}
             {showDemand && <div className="flex items-center gap-2.5 font-bold"><div className="w-3.5 h-3.5 rounded-full bg-red-500 border border-white shadow-xs" /><span>High Need</span></div>}
             {showDemand && <div className="flex items-center gap-2.5 font-bold"><div className="w-3.5 h-3.5 rounded-full bg-amber-500 border border-white shadow-xs" /><span>Med Need</span></div>}
+            {showLandLayer && <div className="flex items-center gap-2.5 font-bold"><div className="w-3.5 h-3.5 rounded-md bg-emerald-600 border border-white shadow-xs" /><span>Land listings ({nearbyLandListings.length})</span></div>}
             {showHeatmap && <div className="flex items-center gap-2.5 font-bold"><div className="w-3.5 h-3.5 rounded-full bg-green-400 opacity-60" /><span>Heatmap</span></div>}
             {showSurveyLayer && <div className="flex items-center gap-2.5 font-bold"><div className="w-3.5 h-3.5 rounded bg-purple-500 opacity-50" /><span>Survey</span></div>}
             {showIrrigationLayer && <div className="flex items-center gap-2.5 font-bold"><div className="w-3.5 h-3.5 rounded bg-blue-400 opacity-50" /><span>Irrigation</span></div>}
@@ -992,6 +1057,16 @@ export default function SmartMapPage() {
           {unmappedFarmerCount > 0 && (
             <div className="absolute top-3 left-3 z-[1000] max-w-[280px] rounded-xl border-2 border-border/80 bg-background/95 p-3 text-xs font-bold text-foreground/85 shadow-lg backdrop-blur-md" data-testid="map-location-fallback">
               {unmappedFarmerCount} seller {unmappedFarmerCount === 1 ? "location is" : "locations are"} not mapped because public coordinates are unavailable. Location not specified.
+            </div>
+          )}
+          {showLandLayer && landListingsError && (
+            <div role="status" className="absolute bottom-3 right-3 z-[1000] max-w-[min(90%,320px)] rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 shadow-lg dark:border-red-700 dark:bg-red-950 dark:text-red-200">
+              Land listings could not be loaded. Try again shortly.
+            </div>
+          )}
+          {showLandLayer && !landListingsLoading && !landListingsError && mapLandListings.length === 0 && (
+            <div role="status" className="absolute bottom-3 right-3 z-[1000] max-w-[min(90%,320px)] rounded-xl border border-border bg-background/95 px-3 py-2 text-xs font-medium text-muted-foreground shadow-lg">
+              No land listings with public map locations are available.
             </div>
           )}
         </div>
@@ -1462,7 +1537,7 @@ export default function SmartMapPage() {
                     Nearby marketplace
                   </h2>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    {nearbyAll.length} active farmer and buyer result{nearbyAll.length === 1 ? "" : "s"}
+                    {nearbyAll.length} nearby farm, buyer and land result{nearbyAll.length === 1 ? "" : "s"}
                   </p>
                 </div>
                 <ScrollArea className="flex-1">
@@ -1474,13 +1549,20 @@ export default function SmartMapPage() {
                         onClick={() => {
                           setFlyTo([item.latitude, item.longitude]);
                           mapRef.current?.flyTo([item.latitude, item.longitude], 12, { duration: 1 });
+                          if (item.kind === "land") setShowLandLayer(true);
                         }}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <Badge variant="outline" className={item.kind === "farmer" ? "border-green-300 text-green-700" : "border-red-300 text-red-700"}>
-                                {item.kind === "farmer" ? "Farmer" : "Buyer"}
+                              <Badge variant="outline" className={
+                                item.kind === "farmer"
+                                  ? "border-green-300 text-green-700"
+                                  : item.kind === "buyer"
+                                    ? "border-red-300 text-red-700"
+                                    : "border-emerald-300 text-emerald-700"
+                              }>
+                                {item.kind === "farmer" ? "Farmer" : item.kind === "buyer" ? "Buyer" : "Land"}
                               </Badge>
                               <span className="truncate text-sm font-semibold">{item.name}</span>
                             </div>
@@ -1496,7 +1578,7 @@ export default function SmartMapPage() {
                     {nearbyAll.length === 0 && (
                       <div className="py-10 text-center text-muted-foreground">
                         <Globe className="mx-auto mb-2 h-8 w-8 opacity-30" />
-                        <p className="text-sm font-medium">No marketplace activity within this radius</p>
+                        <p className="text-sm font-medium">No farm, buyer or land activity within this radius</p>
                         <Button size="sm" variant="outline" className="mt-3" onClick={() => setNearbyRadius("all")}>View all results</Button>
                       </div>
                     )}
