@@ -49,6 +49,7 @@ import { useCurrency } from "@/contexts/currency-context";
 import { regions } from "@/lib/categories";
 import { loadLanguageResources } from "@/i18n/index";
 import { AgriConnectLogo } from "@/components/agri-connect-logo";
+import { LoginOptionsDialog } from "@/components/auth/login-options";
 
 interface TopNavigationProps {
   cartItemCount?: number;
@@ -109,6 +110,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
   const [location, setLocation] = useLocation();
   const sidebarContext = useContext(SidebarContext);
   const [isListening, setIsListening] = useState(false);
+  const [loginOptionsOpen, setLoginOptionsOpen] = useState(false);
 
   const { theme, setTheme } = useTheme();
   const isDark = theme === "dark" || (theme === "system" && typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches);
@@ -150,6 +152,10 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
 
   const isSellerPath = location.startsWith("/dashboard") || location.startsWith("/seller") || location.startsWith("/fulfillment");
   const isSellerMode = (isAuthenticated && user?.role === "farmer") || isSellerPath;
+  const currentLoginReturnTo =
+    typeof window === "undefined"
+      ? "/"
+      : `${window.location.pathname}${window.location.search}${window.location.hash}`;
 
   const handleToggleAccountMode = async () => {
     if (isSellerMode) {
@@ -497,7 +503,8 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
             <div className="flex items-center gap-1.5 shrink-0 mr-1">
               <Button
                 size="sm"
-                onClick={() => setLocation("/login")}
+                onClick={() => setLoginOptionsOpen(true)}
+                aria-haspopup="dialog"
                 className="h-10 rounded-xl bg-amber-400 px-3 font-black tracking-wide text-slate-950 shadow-sm hover:bg-amber-300"
                 data-testid="button-login-nav"
               >
@@ -577,6 +584,11 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
           </DropdownMenu>}
         </div>
       </div>
+      <LoginOptionsDialog
+        open={loginOptionsOpen}
+        onOpenChange={setLoginOptionsOpen}
+        returnTo={currentLoginReturnTo}
+      />
     </header>
   );
 }

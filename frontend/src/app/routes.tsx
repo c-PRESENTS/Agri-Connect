@@ -61,6 +61,14 @@ function SmartLoginAlias() {
   return <Redirect to={`/login${search ? `?${search}` : ""}`} />;
 }
 
+function OrganisationLoginAlias() {
+  const search = new URLSearchParams(useSearch());
+  if (!search.has("returnTo") && !search.has("next")) {
+    search.set("returnTo", "/admin/control-centre");
+  }
+  return <Redirect to={`/login?${search.toString()}`} />;
+}
+
 export function AppRoutes() {
   return (
     <Switch>
@@ -75,7 +83,7 @@ export function AppRoutes() {
       <Route path="/accept-invitation" component={AcceptInvitationPage} />
       <Route path="/reset-password" component={LoginPage} />
       <Route path="/verify-email" component={LoginPage} />
-      <Route path="/admin/sign-in" component={SmartLoginAlias} />
+      <Route path="/admin/sign-in" component={OrganisationLoginAlias} />
       <Route path="/dashboard">
         <ProtectedRoute><Dashboard /></ProtectedRoute>
       </Route>

@@ -2,8 +2,12 @@ import { useEffect } from "react";
 import { ArrowRight, LockKeyhole, ShieldCheck, Sprout, Truck } from "lucide-react";
 import { useLocation, useSearch } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
-import { getLoginReturnPath } from "@/lib/auth-utils";
+import { getLoginReturnPath, getSafeReturnPath } from "@/lib/auth-utils";
 import { AgriConnectLogo } from "@/components/agri-connect-logo";
+import {
+  LoginOptionsPanel,
+  OrganizationLoginLink,
+} from "@/components/auth/login-options";
 
 const errorMessages: Record<string, string> = {
   unavailable: "Replit sign-in is temporarily unavailable. Please try again.",
@@ -20,7 +24,18 @@ export default function LoginPage() {
   const [, setLocation] = useLocation();
   const { isAuthenticated, isLoading } = useAuth();
   const role = search.get("role") === "farmer" || search.get("role") === "seller" ? "farmer" : "buyer";
-  const returnTo = getLoginReturnPath(search, role === "farmer" ? "/seller" : "/");
+  const requestedReturnTo = search.get("returnTo") || search.get("next");
+  const safeRequestedReturnTo = requestedReturnTo
+    ? getSafeReturnPath(requestedReturnTo)
+    : undefined;
+  const isOrganizationLogin =
+    search.get("loginContext") === "organization" ||
+    safeRequestedReturnTo?.startsWith("/admin") === true ||
+    safeRequestedReturnTo?.startsWith("/operator") === true;
+  const returnTo = getLoginReturnPath(
+    search,
+    isOrganizationLogin ? "/admin/control-centre" : role === "farmer" ? "/seller" : "/",
+  );
   const error = errorMessages[search.get("error") ?? ""];
   const signInUrl = `/api/auth/replit/login?returnTo=${encodeURIComponent(returnTo)}&role=${role}`;
 
@@ -54,10 +69,23 @@ export default function LoginPage() {
           <h2 className="mt-5 text-3xl font-black tracking-tight">Welcome to AgriConnect</h2>
           <p className="mt-2 text-sm leading-6 text-slate-500">One secure sign-in for buyers, sellers, students, employees and organisation owners. Access is recognised automatically from your verified email.</p>
           {error && <p className="mt-5 rounded-xl bg-rose-50 p-3 text-sm font-semibold text-rose-700">{error}</p>}
-          <a data-testid="login-btn" href={signInUrl} className="mt-7 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#173f35] text-sm font-black text-white hover:bg-[#255c4c]">
-            Continue with Replit <ArrowRight className="h-4 w-4" />
-          </a>
-          <p className="mt-5 text-center text-xs leading-5 text-slate-500">Organisation and student controls appear automatically only when your verified email has already been approved.</p>
+          {isOrganizationLogin ? (
+            <>
+              <a data-testid="login-btn" href={signInUrl} className="mt-7 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#173f35] text-sm font-black text-white hover:bg-[#255c4c]">
+                Continue with Replit <ArrowRight className="h-4 w-4" />
+              </a>
+              <p className="mt-5 text-center text-xs leading-5 text-slate-500">Organisation and student controls appear automatically only when your verified email has already been approved.</p>
+            </>
+          ) : (
+            <>
+              <div className="mt-5">
+                <OrganizationLoginLink />
+              </div>
+              <div className="mt-4">
+                <LoginOptionsPanel returnTo={safeRequestedReturnTo} />
+              </div>
+            </>
+          )}
         </div>
       </section>
     </main>

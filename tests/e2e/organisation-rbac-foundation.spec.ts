@@ -197,13 +197,25 @@ test.describe("organisation RBAC foundation", () => {
     await expect(page).toHaveURL(/\/login\?returnTo=%2Foperator/);
   });
 
+  test("header Login opens account choices without leaving the current page", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("button-login-nav").click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("dialog-login-options")).toBeVisible();
+    await expect(page.getByTestId("login-option-buyer")).toBeVisible();
+    await expect(page.getByTestId("login-option-seller")).toBeVisible();
+    await expect(page.getByTestId("login-option-student")).toBeVisible();
+  });
+
   test("unified Replit login preserves legacy and organisation return destinations", async ({ page }) => {
     await page.goto("/login?next=%2Fcheckout");
-    await expect(page.getByTestId("login-btn")).toHaveAttribute("href", /returnTo=%2Fcheckout/);
+    await expect(page.getByTestId("login-options")).toBeVisible();
+    await expect(page.getByTestId("login-option-buyer")).toHaveAttribute("href", /returnTo=%2Fcheckout/);
 
     await page.goto("/admin/sign-in?returnTo=%2Fadmin%2Foverview");
     await expect(page).toHaveURL(/\/login\?returnTo=%2Fadmin%2Foverview/);
     await expect(page.getByTestId("login-btn")).toHaveAttribute("href", /returnTo=%2Fadmin%2Foverview/);
+    await expect(page.getByTestId("login-options")).toHaveCount(0);
   });
 
   test("renders forbidden, loading, and authorised operator states", async ({ page }) => {
