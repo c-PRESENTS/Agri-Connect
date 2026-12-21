@@ -8,6 +8,18 @@ import { pool } from "../config/db";
 export const PLATFORM_ORGANISATION_ID = "agriconnect-platform";
 export const PLATFORM_SUPER_ADMIN_ROLE_ID = "role_platform_super_admin";
 
+function configuredPlatformOwnerEmail(): string | null {
+  const configured = Array.from(
+    new Set(
+      (process.env.ORG_ADMIN_BOOTSTRAP_EMAILS ?? "")
+        .split(",")
+        .map((email) => email.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  );
+  return configured.length === 1 ? configured[0] : null;
+}
+
 type AccessRow = {
   organisation_id: string;
   organisation_name: string;
@@ -49,6 +61,10 @@ export function resolveAdminPermissions(
 }
 
 export async function getPlatformAdminAccess(userId: string): Promise<AdminAccessContext> {
+  const ownerEmail = configuredPlatformOwnerEmail();
+  if (!ownerEmail) {
+    return { hasAccess: false, organisation: null, membership: null, role: null, permissions: [] };
+  }
   const accessResult = await pool.query(
     `SELECT
        o.id AS organisation_id,
@@ -66,13 +82,16 @@ export async function getPlatformAdminAccess(userId: string): Promise<AdminAcces
      FROM organisation_memberships m
      JOIN organisations o ON o.id = m.organisation_id
      JOIN admin_roles r ON r.id = m.role_id
+      JOIN users u ON u.id = m.user_id
      WHERE m.user_id = $1
+        AND lower(u.email) = $3
+        AND u.email_verified_at IS NOT NULL
        AND m.organisation_id = $2
        AND m.status = 'active'
        AND o.status = 'approved'
        AND o.type = 'platform'
      LIMIT 1`,
-    [userId, PLATFORM_ORGANISATION_ID],
+    [userId, PLATFORM_ORGANISATION_ID, ownerEmail],
   );
 
   const row = accessResult.rows[0] as AccessRow | undefined;
@@ -193,7 +212,9 @@ export async function ensureBootstrapSuperAdmins(): Promise<{ configured: number
     ),
   );
 
-  if (emails.length === 0) return { configured: 0, activated: 0, missing: [] };
+  if (emails.length !== 1) {
+    return { configured: emails.length, activated: 0, missing: [] };
+  }
 
   const activated: string[] = [];
   const missing: string[] = [];
@@ -203,7 +224,8 @@ export async function ensureBootstrapSuperAdmins(): Promise<{ configured: number
          (organisation_id, user_id, role_id, status, accepted_at)
        SELECT $1, u.id, $2, 'active', now()
        FROM users u
-       WHERE lower(u.email) = $3
+     WHERE lower(u.email) = $3
+       AND u.email_verified_at IS NOT NULL
        ON CONFLICT (organisation_id, user_id) DO UPDATE SET
          role_id = EXCLUDED.role_id,
          status = 'active',
@@ -213,7 +235,7 @@ export async function ensureBootstrapSuperAdmins(): Promise<{ configured: number
       [PLATFORM_ORGANISATION_ID, PLATFORM_SUPER_ADMIN_ROLE_ID, email],
     );
     if (result.rowCount) activated.push(email);
-    else missing.push(email);
+    else missing.push("configured owner account");
   }
 
   return { configured: emails.length, activated: activated.length, missing };

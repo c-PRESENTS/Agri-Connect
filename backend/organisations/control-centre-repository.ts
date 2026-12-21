@@ -1026,66 +1026,6 @@ export async function reviewOrganisationApplication(input: { id: string; status:
           [linkedOrganisationId, application.applicant_user_id, organisationRole.rows[0].id],
         );
 
-        const globalRole = await client.query(
-          `INSERT INTO admin_roles
-             (id,organisation_id,scope,code,name,description,is_system,is_super_admin)
-           VALUES
-             ('role_platform_organisation_admin','agriconnect-platform','platform',
-              'organisation_global_admin','Organisation Global Admin',
-              'Approved organisation administrator with platform data access.',true,false)
-           ON CONFLICT (organisation_id,scope,code) DO UPDATE
-             SET name=EXCLUDED.name,description=EXCLUDED.description,updated_at=now()
-           RETURNING id`,
-        );
-        const globalRoleId = globalRole.rows[0].id as string;
-        await client.query(
-          `INSERT INTO admin_role_permissions(role_id,permission_id)
-           SELECT $1,p.id
-             FROM admin_permissions p
-            WHERE p.code NOT IN (
-              'employees.view','employees.invite','employees.edit','employees.deactivate',
-              'employees.manage_permissions','organisations.review','organisations.approve',
-              'organisations.view','organisations.suspend','organisations.manage',
-              'security.manage','data.request_backup'
-            )
-           ON CONFLICT DO NOTHING`,
-          [globalRoleId],
-        );
-        await client.query(
-          `DELETE FROM admin_role_permissions rp
-            USING admin_permissions p
-           WHERE rp.permission_id=p.id AND rp.role_id=$1
-             AND p.code IN (
-               'employees.view','employees.invite','employees.edit','employees.deactivate',
-               'employees.manage_permissions','organisations.view','organisations.review',
-               'organisations.approve','organisations.suspend','organisations.manage',
-               'security.manage','data.request_backup'
-             )`,
-          [globalRoleId],
-        );
-        await client.query(
-          `INSERT INTO organisation_memberships
-             (organisation_id,user_id,role_id,status,accepted_at)
-           SELECT 'agriconnect-platform',$1,$2,'active',now()
-            WHERE NOT EXISTS (
-              SELECT 1 FROM organisation_memberships
-               WHERE organisation_id='agriconnect-platform' AND user_id=$1
-            )
-           ON CONFLICT (organisation_id,user_id) DO NOTHING`,
-          [application.applicant_user_id, globalRoleId],
-        );
-        await client.query(
-          `UPDATE organisation_memberships membership
-              SET role_id=$2,updated_at=now()
-             WHERE membership.organisation_id='agriconnect-platform'
-               AND membership.user_id=$1
-               AND membership.status='active'
-               AND NOT EXISTS (
-                 SELECT 1 FROM admin_roles existing_role
-                  WHERE existing_role.id=membership.role_id AND existing_role.is_super_admin=true
-               )`,
-          [application.applicant_user_id, globalRoleId],
-        );
       }
     }
     const updated = await client.query(`UPDATE organisation_applications SET organisation_id=$2,status=$3,reviewed_by=$4,

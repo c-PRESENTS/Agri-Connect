@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, CheckCircle2, Clock3, ShieldCheck } from "lucide-react";
-import { Link, useLocation } from "wouter";
+import { Link } from "wouter";
 import { useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { apiRequest, getQueryFn } from "@/lib/queryClient";
@@ -17,7 +17,6 @@ type OrganisationApplication = {
 
 export default function OrganisationApplicationPage() {
   const queryClient = useQueryClient();
-  const [, setLocation] = useLocation();
   const { user } = useAuth();
   const [organisationName, setOrganisationName] = useState("");
   const [region, setRegion] = useState("");
@@ -63,7 +62,7 @@ export default function OrganisationApplicationPage() {
           </p>
           <div className="mt-5 flex gap-3 rounded-2xl border border-white/15 bg-white/5 p-4 text-sm leading-6">
             <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-lime-300" />
-            <p>Approval gives the designated organization administrator access to platform-wide records. Other organization staff do not receive that access automatically.</p>
+            <p>Approval creates an organization-scoped membership only. Platform-wide access is reserved for the configured AgriConnect owner.</p>
           </div>
         </header>
 
@@ -121,7 +120,7 @@ export default function OrganisationApplicationPage() {
                   <div className="flex items-center gap-2 text-sm font-semibold capitalize">
                     {approved ? <CheckCircle2 className="h-4 w-4 text-emerald-700" /> : <Clock3 className="h-4 w-4 text-amber-600" />}
                     {application.status.replaceAll("_", " ")}
-                    {approved && <Button size="sm" onClick={() => setLocation("/admin/control-centre")}>Open control centre</Button>}
+                    {approved && <span className="text-xs text-slate-500">Organization membership approved</span>}
                   </div>
                 </article>
               );

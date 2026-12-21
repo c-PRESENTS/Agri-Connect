@@ -124,12 +124,9 @@ function modulePermission(kind: "read" | "manage") {
 
 function requirePlatformSuperAdmin(req: Request, res: Response, next: NextFunction) {
   const platformMembership = req.adminAccess?.organisation?.id === "agriconnect-platform";
-  const designatedOrganisationAdmin =
-    req.adminAccess?.role?.code === "organisation_global_admin" &&
-    req.adminAccess.role.scope === "platform";
   if (
     !platformMembership ||
-    (!req.adminAccess?.role?.isSuperAdmin && !designatedOrganisationAdmin)
+    !req.adminAccess?.role?.isSuperAdmin
   ) {
     return res.status(403).json({ error: "Platform Super Admin access is required", code: "SUPER_ADMIN_REQUIRED" });
   }

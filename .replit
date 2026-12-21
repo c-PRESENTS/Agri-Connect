@@ -37,6 +37,7 @@ externalPort = 80
 [userenv]
 
 [userenv.shared]
+ORG_ADMIN_BOOTSTRAP_EMAILS = "mr.kalai777@gmail.com"
 
 [deployment]
 deploymentTarget = "autoscale"
