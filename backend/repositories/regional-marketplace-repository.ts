@@ -1,4 +1,5 @@
 import { pool } from "../config/db";
+import { invalidateProductCache } from "./commerce-repository";
 import { productPublicVisibilitySql } from "../catalog/product-visibility";
 
 export function normalizeProductKey(value: string): string {
@@ -321,6 +322,7 @@ export class RegionalMarketplaceRepository {
       `UPDATE commerce_products SET region_id=$2,product_data=jsonb_set(jsonb_set(product_data,'{regionId}',to_jsonb($2::text),true),'{regionName}',to_jsonb($3::text),true),updated_at=now() WHERE id=$1`,
       [productId, assignment.regionId, assignment.regionName],
     );
+    invalidateProductCache();
   }
 
   async attachOpportunityListing(opportunityId: string, sellerId: string, listingId: string): Promise<boolean> {

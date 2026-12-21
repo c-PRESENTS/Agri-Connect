@@ -1,17 +1,18 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { lazy, Suspense, useState, useEffect, useMemo, useCallback } from "react";
 import { useLocation, useSearch } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { ProductShowcase } from "@/components/product-showcase";
 import { TopNavigation } from "@/components/top-navigation";
-import { CartSheet } from "@/components/cart-sheet";
 import { HeroSection } from "@/components/hero-section";
 import { FeatureShowcase } from "@/components/feature-showcase";
 import { CategoryCarousel } from "@/components/category-carousel";
-import { LiveSellersRail } from "@/components/live-sellers-rail";
-import { ResizableSplit } from "@/components/resizable-split";
 import { TrustIndicators } from "@/components/trust-indicators";
-import { DietaryComingSoon } from "@/components/dietary-coming-soon";
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
+
+const ProductShowcase = lazy(() => import("@/components/product-showcase").then((m) => ({ default: m.ProductShowcase })));
+const CartSheet = lazy(() => import("@/components/cart-sheet").then((m) => ({ default: m.CartSheet })));
+const LiveSellersRail = lazy(() => import("@/components/live-sellers-rail").then((m) => ({ default: m.LiveSellersRail })));
+const ResizableSplit = lazy(() => import("@/components/resizable-split").then((m) => ({ default: m.ResizableSplit })));
+const DietaryComingSoon = lazy(() => import("@/components/dietary-coming-soon").then((m) => ({ default: m.DietaryComingSoon })));
 
 import { useCart } from "@/hooks/use-cart";
 import { useTranslation } from "react-i18next";
@@ -340,31 +341,33 @@ export default function Home() {
                   transition={{ duration: 0.15 }}
                   className="h-full flex flex-col"
                 >
-                  {selectedCategory === "dietary" ? (
-                    <DietaryComingSoon
-                      products={products}
-                      subcategoryId={effectiveSubcategory}
-                      activeSection={activeSection}
-                      onSectionChange={handleSectionChange}
-                    />
-                  ) : (
-                    <ResizableSplit
-                      left={
-                        <ProductShowcase
-                          categoryId={selectedCategory || null}
-                          subcategoryId={effectiveSubcategory || null}
-                          activeSection={activeSection}
-                          searchQuery={searchQuery}
-                          onAddToCart={handleAddToCart}
-                          onProductClick={handleProductClick}
-                          onFarmerClick={handleFarmerClick}
-                          onSubcategoryChange={handleSubcategoryClick}
-                          onSectionChange={handleSectionChange}
-                        />
-                      }
-                      right={<LiveSellersRail mapHeight={400} listHeight={460} />}
-                    />
-                  )}
+                  <Suspense fallback={<div className="flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground">Loading catalogue…</div>}>
+                    {selectedCategory === "dietary" ? (
+                      <DietaryComingSoon
+                        products={products}
+                        subcategoryId={effectiveSubcategory}
+                        activeSection={activeSection}
+                        onSectionChange={handleSectionChange}
+                      />
+                    ) : (
+                      <ResizableSplit
+                        left={
+                          <ProductShowcase
+                            categoryId={selectedCategory || null}
+                            subcategoryId={effectiveSubcategory || null}
+                            activeSection={activeSection}
+                            searchQuery={searchQuery}
+                            onAddToCart={handleAddToCart}
+                            onProductClick={handleProductClick}
+                            onFarmerClick={handleFarmerClick}
+                            onSubcategoryChange={handleSubcategoryClick}
+                            onSectionChange={handleSectionChange}
+                          />
+                        }
+                        right={<LiveSellersRail mapHeight={400} listHeight={460} />}
+                      />
+                    )}
+                  </Suspense>
                 </motion.div>
               )}
             </AnimatePresence>
@@ -372,14 +375,18 @@ export default function Home() {
         </SidebarInset>
       </div>
 
-      <CartSheet
-        isOpen={isCartOpen}
-        onClose={() => setIsCartOpen(false)}
-        items={cartItems}
-        onUpdateQuantity={handleUpdateQuantity}
-        onRemoveItem={handleRemoveItem}
-        onCheckout={handleCheckout}
-      />
+      {isCartOpen && (
+        <Suspense fallback={null}>
+          <CartSheet
+            isOpen={isCartOpen}
+            onClose={() => setIsCartOpen(false)}
+            items={cartItems}
+            onUpdateQuantity={handleUpdateQuantity}
+            onRemoveItem={handleRemoveItem}
+            onCheckout={handleCheckout}
+          />
+        </Suspense>
+      )}
     </SidebarProvider>
   );
 }

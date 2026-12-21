@@ -583,13 +583,13 @@ export const HeroSection = memo(function HeroSection({ onBrowse, products, onFar
             <div className="relative w-full h-full min-w-0 [container-type:inline-size] rounded-3xl p-1 bg-gradient-to-b from-[#163330] via-[#091a18] to-[#040f0e] border-2 border-[#1a4b44] shadow-[0_0_35px_rgba(4,20,18,0.9),inset_0_1px_1px_rgba(255,255,255,0.15)] flex flex-col overflow-hidden">
 
               {/* Top Notch Header */}
-              <div className="flex items-center justify-between px-3.5 py-2 bg-[#061413]/95 border-b border-[#143d37] z-30 rounded-t-2xl gap-3">
+              <div className="flex flex-wrap items-center justify-between px-2.5 xl:px-3.5 py-2 bg-[#061413]/95 border-b border-[#143d37] z-30 rounded-t-2xl gap-1.5 xl:gap-3">
                 {/* Left Layer Switcher Tabs + Buyers View */}
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <div className="flex items-center gap-1 bg-[#030c0b]/90 p-1 rounded-xl border border-[#143d37]">
                     <button
                       onClick={() => setHeroTileStyle("standard")}
-                      className={`px-3 py-1 rounded-lg text-[10px] xl:text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                      className={`px-2 xl:px-3 py-1 rounded-lg text-[10px] xl:text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer ${
                         heroTileStyle === "standard"
                           ? "bg-amber-400 text-amber-950 shadow-sm font-black"
                           : "bg-emerald-700 text-white shadow-sm hover:bg-emerald-600"
@@ -599,7 +599,7 @@ export const HeroSection = memo(function HeroSection({ onBrowse, products, onFar
                     </button>
                     <button
                       onClick={() => setHeroTileStyle("satellite")}
-                      className={`px-3 py-1 rounded-lg text-[10px] xl:text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                      className={`px-2 xl:px-3 py-1 rounded-lg text-[10px] xl:text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer ${
                         heroTileStyle === "satellite"
                           ? "bg-amber-400 text-amber-950 shadow-sm font-black"
                           : "bg-emerald-700 text-white shadow-sm hover:bg-emerald-600"
@@ -609,7 +609,7 @@ export const HeroSection = memo(function HeroSection({ onBrowse, products, onFar
                     </button>
                     <button
                       onClick={() => setHeroTileStyle("terrain")}
-                      className={`px-3 py-1 rounded-lg text-[10px] xl:text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                      className={`px-2 xl:px-3 py-1 rounded-lg text-[10px] xl:text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer ${
                         heroTileStyle === "terrain"
                           ? "bg-amber-400 text-amber-950 shadow-sm font-black"
                           : "bg-emerald-700 text-white shadow-sm hover:bg-emerald-600"
@@ -621,20 +621,20 @@ export const HeroSection = memo(function HeroSection({ onBrowse, products, onFar
                 </div>
 
                 {/* Center AGRI CONNECT HUD Badge */}
-                <div className="flex items-center justify-center gap-2 px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#0d2a27] via-[#103a35] to-[#0d2a27] border border-[#1b554c] shadow-md shrink-0">
-                  <Leaf className="h-5 w-5 shrink-0 text-emerald-400 fill-emerald-400" />
-                  <span className="text-sm xl:text-base font-black tracking-wider text-emerald-300 uppercase whitespace-nowrap">
+                <div className="flex items-center justify-center gap-1.5 px-2.5 xl:px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#0d2a27] via-[#103a35] to-[#0d2a27] border border-[#1b554c] shadow-md shrink-0">
+                  <Leaf className="h-4 w-4 xl:h-5 xl:w-5 shrink-0 text-emerald-400 fill-emerald-400" />
+                  <span className="text-xs xl:text-base font-black tracking-wider text-emerald-300 uppercase whitespace-nowrap">
                     AGRI CONNECT
                   </span>
                 </div>
 
                 {/* Right Status LEDs */}
-                <div className="flex items-center justify-end gap-2 shrink-0">
-                  <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-950/40 border border-cyan-700/40 text-[10px] font-black tracking-wider text-cyan-300">
+                <div className="flex items-center justify-end gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-cyan-950/40 border border-cyan-700/40 text-[10px] font-black tracking-wider text-cyan-300">
                     <div className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
                     <span>NETWORK</span>
                   </div>
-                  <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/40 border border-emerald-700/40 text-[10px] font-black tracking-wider text-emerald-300">
+                  <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-950/40 border border-emerald-700/40 text-[10px] font-black tracking-wider text-emerald-300">
                     <Zap className="h-3 w-3 text-emerald-400 fill-emerald-400" />
                     <span>POWER</span>
                   </div>

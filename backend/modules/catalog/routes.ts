@@ -83,8 +83,10 @@ export function registerCatalogRoutes(app: Express): void {
               (second.distance ?? Number.POSITIVE_INFINITY),
           );
         }
+        res.setHeader("Cache-Control", "private, max-age=15");
         return res.json(ranked);
       }
+      res.setHeader("Cache-Control", "public, max-age=15, stale-while-revalidate=60");
       res.json(products);
     } catch {
       res.status(500).json({ error: "Failed to fetch products" });

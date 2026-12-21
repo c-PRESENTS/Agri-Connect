@@ -1,4 +1,5 @@
 import { pool } from "../config/db";
+import { invalidateProductCache } from "./commerce-repository";
 import type { Order } from "@shared/schema";
 import type { ProviderName } from "../payments/types";
 
@@ -171,6 +172,7 @@ export class CheckoutRepository {
         [attempt.rows[0].id, JSON.stringify({ provider: input.provider, attemptId: attempt.rows[0].id })],
       );
       await client.query("COMMIT");
+      invalidateProductCache();
       return { intentId: intent.rows[0].id, attemptId: attempt.rows[0].id };
     } catch (error) {
       await client.query("ROLLBACK");
@@ -289,6 +291,7 @@ export class CheckoutRepository {
         );
       }
       await client.query("COMMIT");
+      invalidateProductCache();
       return { orderId: input.order.id, replayed: false };
     } catch (error) {
       await client.query("ROLLBACK");

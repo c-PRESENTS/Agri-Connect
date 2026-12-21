@@ -1,4 +1,5 @@
 import express, { type Request, Response, NextFunction } from "express";
+import compression from "compression";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import { registerRoutes } from "./routes";
@@ -10,9 +11,11 @@ import { capabilityMonitor } from "./payments/capability-monitor";
 import { providerActivationService } from "./payments/provider-activation-service";
 import { paymentMaintenanceService } from "./payments/maintenance-service";
 import { registerCurrencyRoutes } from "./currency/routes";
+import { getExchangeRateSnapshot } from "./currency/exchange-rate-service";
 import { ensureBootstrapSuperAdmins } from "./organisations/repository";
 import { opportunityMonitor } from "./regional-marketplace/opportunity-monitor";
 import { getTurnstileSiteKey } from "./security/turnstile";
+import { storage } from "./storage";
 
 const app = express();
 const httpServer = createServer(app);
@@ -46,6 +49,8 @@ const configuredMapTileOrigin = (() => {
   try { return new URL(process.env.MAP_TILE_URL || "https://tile.openstreetmap.org").origin; }
   catch { return "https://tile.openstreetmap.org"; }
 })();
+
+app.use(compression({ threshold: 1024 }));
 
 app.use(helmet({
   // Public map tile providers require a valid Referer to identify browser
@@ -330,6 +335,13 @@ app.use((req, res, next) => {
     },
     () => {
       log(`serving on port ${port}`);
+      // Warm critical read caches in the background so the first visitor
+      // request hits warm memory instead of waiting on cold DB/provider I/O.
+      void Promise.allSettled([
+        storage.getCategories(),
+        storage.getProducts(),
+        getExchangeRateSnapshot(),
+      ]);
     },
   );
 })();

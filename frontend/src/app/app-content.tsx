@@ -4,8 +4,9 @@ import { Toaster } from "@/components/ui/toaster";
 import { useAuth } from "@/hooks/use-auth";
 import { usePageTranslation } from "@/hooks/use-page-translation";
 import { SeoManager } from "@/components/seo-manager";
-import { AppRoutes } from "@/app/routes";
+import { AppRoutes, prefetchTopRoutes } from "@/app/routes";
 import { AppShell } from "@/app/shell";
+import { AppErrorBoundary } from "@/components/error-boundary";
 import { CookieConsentBanner } from "@/components/cookie-consent-banner";
 import { Loader2 } from "lucide-react";
 import { useLocation } from "wouter";
@@ -73,6 +74,20 @@ export function AppContent() {
     location.startsWith("/student/") ||
     location.startsWith("/farmers-help/student");
 
+  useEffect(() => {
+    const run = () => prefetchTopRoutes();
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof idleWindow.requestIdleCallback === "function") {
+      const id = idleWindow.requestIdleCallback(run, { timeout: 2500 });
+      return () => idleWindow.cancelIdleCallback?.(id);
+    }
+    const timer = globalThis.setTimeout(run, 1500);
+    return () => globalThis.clearTimeout(timer);
+  }, []);
+
   return (
     <>
       <I18nRuntime />
@@ -84,9 +99,11 @@ export function AppContent() {
         </Suspense>
       )}
       <AppShell>
-        <Suspense fallback={<RouteFallback />}>
-          <AppRoutes />
-        </Suspense>
+        <AppErrorBoundary>
+          <Suspense fallback={<RouteFallback />}>
+            <AppRoutes />
+          </Suspense>
+        </AppErrorBoundary>
       </AppShell>
       <GlobalOverlays />
     </>

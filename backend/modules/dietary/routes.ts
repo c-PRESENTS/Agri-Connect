@@ -612,9 +612,9 @@ export function registerDietaryRoutes(
   });
 
   // Get active dietary plan (supporting subcategory parameter with real database lookups)
-  app.get("/api/dietary/plans", async (req: Request, res: Response) => {
+  const handleGetDietaryPlan = async (req: Request, res: Response, subcategoryOverride?: string) => {
     res.setHeader("Cache-Control", "public, max-age=60, stale-while-revalidate=120");
-    const subcat = resolvePlanId(req.query.subcategory);
+    const subcat = resolvePlanId(subcategoryOverride ?? req.query.subcategory);
     const template = SUBCATEGORY_PLAN_TEMPLATES[subcat];
 
     try {
@@ -626,8 +626,12 @@ export function registerDietaryRoutes(
       }
       const sellerId = seller.id;
 
-      // 1. Fetch real products owned by the configured seller from storage/database.
-      const allDbProducts = await storage.getProducts({ categoryId: "dietary", inStock: true });
+      // Fetch real products, verification status, and seller orders concurrently.
+      const [allDbProducts, verificationCase, sellerOrders] = await Promise.all([
+        storage.getProducts({ categoryId: "dietary", inStock: true }),
+        sellerVerificationRepository.getCase(sellerId),
+        storage.getSellerOrders(sellerId),
+      ]);
       const cartEligibleProducts = allDbProducts.filter(
         (product) =>
           product.farmerId === sellerId &&
@@ -637,8 +641,6 @@ export function registerDietaryRoutes(
       const subcategoryProducts = cartEligibleProducts.filter(
         (product) => product.subcategoryId === subcat,
       );
-      // 2. Determine seller verification and seller-facing statistics from database.
-      const verificationCase = await sellerVerificationRepository.getCase(sellerId);
       const verificationExpired = Boolean(
         verificationCase?.expiresAt && verificationCase.expiresAt <= new Date(),
       );
@@ -652,7 +654,6 @@ export function registerDietaryRoutes(
         verificationStatus = "pending";
         verificationLabel = "Verification Pending";
       }
-      const sellerOrders = await storage.getSellerOrders(sellerId);
       const ordersDelivered = sellerOrders.filter((order) =>
         ["delivered", "completed"].includes(String(order.status).toLowerCase()),
       ).length;
@@ -753,13 +754,12 @@ export function registerDietaryRoutes(
       console.error("Failed to load dietary plan from DB:", err);
       return res.status(500).json({ error: "Failed to load dynamic dietary plan" });
     }
-  });
+  };
+
+  app.get("/api/dietary/plans", (req: Request, res: Response) => handleGetDietaryPlan(req, res));
 
   // Backward-compatible keto-day route
-  app.get("/api/dietary/plans/keto-day", async (req: Request, res: Response) => {
-    req.query.subcategory = "keto";
-    return (app._router.handle as any)({ ...req, url: "/api/dietary/plans?subcategory=keto" }, res);
-  });
+  app.get("/api/dietary/plans/keto-day", (req: Request, res: Response) => handleGetDietaryPlan(req, res, "keto"));
 
   // Order individual meal bundle into user cart
   app.post("/api/dietary/add-bundle", async (req: Request, res: Response) => {

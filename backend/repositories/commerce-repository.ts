@@ -98,6 +98,23 @@ function hydrateOrder(row: Record<string, any>): Order {
   } as Order;
 }
 
+const PRODUCT_CACHE_TTL_MS = 30_000;
+
+type ProductListCacheEntry = {
+  data: Product[];
+  expiresAt: number;
+};
+
+let publicProductsCache: ProductListCacheEntry | null = null;
+let publicProductsInFlight: Promise<Product[]> | null = null;
+let verifiedSellerProductsCache: ProductListCacheEntry | null = null;
+let verifiedSellerProductsInFlight: Promise<Product[]> | null = null;
+
+export function invalidateProductCache(): void {
+  publicProductsCache = null;
+  verifiedSellerProductsCache = null;
+}
+
 export class CommerceRepository {
   async seedProducts(products: Product[]): Promise<void> {
     if (products.length === 0) return;
@@ -151,31 +168,85 @@ export class CommerceRepository {
       )) as { rows: Array<{ region_id: string }> };
       const ownerRegionId = regionResult.rows[0]?.region_id ?? null;
 
-      for (const product of products) {
-        const persistedProduct: Product = {
-          ...product,
-          farmerId: owner.id,
-          farmerName: ownerName,
-          farmerAvatar: ownerAvatar,
-          farmerLocation: ownerLocation,
-          farmerLatitude: ownerLatitude,
-          farmerLongitude: ownerLongitude,
-          farmerRating: ownerRating,
-          farmerIsOnline: owner.is_online === true,
-          farmerIsVerified: true,
-          regionId: ownerRegionId ?? undefined,
-        };
+      // Fast path: if every canonical product is already present for the current
+      // owner and region with matching owner name, skip the full upsert pass.
+      const productIds = products.map((p) => p.id);
+      const existingCheck = await client.query(
+        `SELECT COUNT(*)::int AS matched
+           FROM commerce_products
+          WHERE id = ANY($1::text[])
+            AND farmer_id = $2
+            AND region_id IS NOT DISTINCT FROM $3
+            AND product_data->>'farmerName' = $4`,
+        [productIds, owner.id, ownerRegionId, ownerName],
+      );
+      if (Number(existingCheck.rows[0]?.matched ?? 0) === products.length) {
+        await client.query("COMMIT");
+        return;
+      }
+
+      const BATCH_SIZE = 200;
+      for (let offset = 0; offset < products.length; offset += BATCH_SIZE) {
+        const chunk = products.slice(offset, offset + BATCH_SIZE);
+        const ids: string[] = [];
+        const names: string[] = [];
+        const descriptions: string[] = [];
+        const priceMinors: string[] = [];
+        const units: string[] = [];
+        const stocks: number[] = [];
+        const categoryIds: string[] = [];
+        const subcategoryIds: string[] = [];
+        const productJsons: string[] = [];
+        const createdAts: string[] = [];
+        const isFeatureds: boolean[] = [];
+        const isFreshPicks: boolean[] = [];
+
+        for (const product of chunk) {
+          const persistedProduct: Product = {
+            ...product,
+            farmerId: owner.id,
+            farmerName: ownerName,
+            farmerAvatar: ownerAvatar,
+            farmerLocation: ownerLocation,
+            farmerLatitude: ownerLatitude,
+            farmerLongitude: ownerLongitude,
+            farmerRating: ownerRating,
+            farmerIsOnline: owner.is_online === true,
+            farmerIsVerified: true,
+            regionId: ownerRegionId ?? undefined,
+          };
+          ids.push(product.id);
+          names.push(product.name);
+          descriptions.push(product.description);
+          priceMinors.push(toMinor(product.price));
+          units.push(product.unit);
+          stocks.push(product.stock);
+          categoryIds.push(product.categoryId);
+          subcategoryIds.push(product.subcategoryId);
+          productJsons.push(JSON.stringify(persistedProduct));
+          createdAts.push(product.createdAt);
+          isFeatureds.push(product.isFeatured === true);
+          isFreshPicks.push(product.isFreshPick === true);
+        }
+
         await client.query(
           `INSERT INTO commerce_products
              (id, name, description, price_minor, currency, unit, stock, category_id,
               subcategory_id, farmer_id, product_data, region_id, moderation_status,
               reviewed_at, is_featured, is_fresh_pick, created_at, updated_at)
-           VALUES ($1,$2,$3,$4,'GBP',$5,$6,$7,$8,$9,$10::jsonb,$11,'approved',$12,$13,$14,$12,$12)
+           SELECT
+             t.id, t.name, t.description, t.price_minor, 'GBP', t.unit, t.stock,
+             t.category_id, t.subcategory_id, $13, t.product_data, $14, 'approved',
+             t.created_at, t.is_featured, t.is_fresh_pick, t.created_at, t.created_at
+           FROM UNNEST(
+             $1::text[], $2::text[], $3::text[], $4::bigint[], $5::text[], $6::int[],
+             $7::text[], $8::text[], $9::jsonb[], $10::timestamptz[], $11::boolean[], $12::boolean[]
+           ) AS t(id, name, description, price_minor, unit, stock, category_id, subcategory_id, product_data, created_at, is_featured, is_fresh_pick)
            ON CONFLICT (id) DO UPDATE SET
              farmer_id=EXCLUDED.farmer_id,
              region_id=EXCLUDED.region_id,
              product_data=commerce_products.product_data || jsonb_build_object(
-               'farmerId',$9::text,
+               'farmerId',$13::text,
                'farmerName',$15::text,
                'farmerAvatar',$16::text,
                'farmerLocation',$17::text,
@@ -184,24 +255,24 @@ export class CommerceRepository {
                'farmerRating',$20::double precision,
                'farmerIsOnline',$21::boolean,
                'farmerIsVerified',true,
-               'regionId',$11::text
+               'regionId',$14::text
              ),
              updated_at=now()`,
           [
-            product.id,
-            product.name,
-            product.description,
-            toMinor(product.price),
-            product.unit,
-            product.stock,
-            product.categoryId,
-            product.subcategoryId,
+            ids,
+            names,
+            descriptions,
+            priceMinors,
+            units,
+            stocks,
+            categoryIds,
+            subcategoryIds,
+            productJsons,
+            createdAts,
+            isFeatureds,
+            isFreshPicks,
             owner.id,
-            JSON.stringify(persistedProduct),
             ownerRegionId,
-            product.createdAt,
-            product.isFeatured === true,
-            product.isFreshPick === true,
             ownerName,
             ownerAvatar,
             ownerLocation,
@@ -213,6 +284,7 @@ export class CommerceRepository {
         );
       }
       await client.query("COMMIT");
+      invalidateProductCache();
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
@@ -233,27 +305,55 @@ export class CommerceRepository {
   }
 
   async listPublicProducts(): Promise<Product[]> {
-    const result = await pool.query(
-      `SELECT p.*, ${SELLER_LOCATION_SELECT}
-         FROM commerce_products p
-         JOIN users u ON u.id=p.farmer_id
-        WHERE ${productPublicVisibilitySql("p", "u")}
-        ORDER BY p.created_at DESC, p.id`,
-    );
-    return result.rows.map(hydrateProduct);
+    if (publicProductsCache && publicProductsCache.expiresAt > Date.now()) {
+      return publicProductsCache.data.slice();
+    }
+    const pending =
+      publicProductsInFlight ??
+      (publicProductsInFlight = pool
+        .query(
+          `SELECT p.*, ${SELLER_LOCATION_SELECT}
+             FROM commerce_products p
+             JOIN users u ON u.id=p.farmer_id
+            WHERE ${productPublicVisibilitySql("p", "u")}
+            ORDER BY p.created_at DESC, p.id`,
+        )
+        .then((result: { rows: Record<string, any>[] }) => {
+          const data = result.rows.map(hydrateProduct);
+          publicProductsCache = { data, expiresAt: Date.now() + PRODUCT_CACHE_TTL_MS };
+          return data;
+        })
+        .finally(() => {
+          publicProductsInFlight = null;
+        }));
+    return (await pending).slice();
   }
 
   async listVerifiedDatabaseSellerProducts(): Promise<Product[]> {
-    const result = await pool.query(
-      `SELECT p.*, ${SELLER_LOCATION_SELECT}
-         FROM commerce_products p
-         JOIN users u ON u.id=p.farmer_id
-        WHERE u.auth_method IS DISTINCT FROM 'catalog_seed'
-          AND (u.role='farmer' OR u.seller_enabled=true)
-          AND ${productPublicVisibilitySql("p", "u")}
-        ORDER BY p.created_at DESC,p.id`,
-    );
-    return result.rows.map(hydrateProduct);
+    if (verifiedSellerProductsCache && verifiedSellerProductsCache.expiresAt > Date.now()) {
+      return verifiedSellerProductsCache.data.slice();
+    }
+    const pending =
+      verifiedSellerProductsInFlight ??
+      (verifiedSellerProductsInFlight = pool
+        .query(
+          `SELECT p.*, ${SELLER_LOCATION_SELECT}
+             FROM commerce_products p
+             JOIN users u ON u.id=p.farmer_id
+            WHERE u.auth_method IS DISTINCT FROM 'catalog_seed'
+              AND (u.role='farmer' OR u.seller_enabled=true)
+              AND ${productPublicVisibilitySql("p", "u")}
+            ORDER BY p.created_at DESC,p.id`,
+        )
+        .then((result: { rows: Record<string, any>[] }) => {
+          const data = result.rows.map(hydrateProduct);
+          verifiedSellerProductsCache = { data, expiresAt: Date.now() + PRODUCT_CACHE_TTL_MS };
+          return data;
+        })
+        .finally(() => {
+          verifiedSellerProductsInFlight = null;
+        }));
+    return (await pending).slice();
   }
 
   async listApprovedMarketplaceProducts(): Promise<Product[]> {
@@ -335,11 +435,13 @@ export class CommerceRepository {
         product.createdAt,
       ],
     );
+    invalidateProductCache();
     return hydrateProduct(result.rows[0]);
   }
 
   async deleteProduct(id: string): Promise<boolean> {
     const result = await pool.query("DELETE FROM commerce_products WHERE id = $1", [id]);
+    if ((result.rowCount ?? 0) > 0) invalidateProductCache();
     return (result.rowCount ?? 0) > 0;
   }
 
@@ -541,6 +643,7 @@ export class CommerceRepository {
         );
       }
       await client.query("COMMIT");
+      invalidateProductCache();
       return order;
     } catch (error) {
       await client.query("ROLLBACK");
@@ -624,6 +727,7 @@ export class CommerceRepository {
         [order.id, JSON.stringify(restored)],
       );
       await client.query("COMMIT");
+      invalidateProductCache();
       return restored;
     } catch (error) {
       await client.query("ROLLBACK");
@@ -653,6 +757,7 @@ export class CommerceRepository {
         );
       }
       await client.query("COMMIT");
+      if ((expired.rowCount ?? 0) > 0) invalidateProductCache();
       return expired.rowCount ?? 0;
     } catch (error) {
       await client.query("ROLLBACK");

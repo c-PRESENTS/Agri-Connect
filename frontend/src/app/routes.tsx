@@ -46,7 +46,6 @@ const MySitesPage = lazy(() => import("@/pages/my-sites"));
 const ProfileCompletionPage = lazy(() => import("@/pages/profile-completion"));
 const StudentHelpPointPage = lazy(() => import("@/pages/student-help-point"));
 const FulfillmentPage = lazy(() => import("@/pages/fulfillment"));
-const MarketplacePage = lazy(() => import("@/pages/marketplace"));
 const RegionalOrganisationPage = lazy(() => import("@/pages/regional-organisation"));
 const AdminUserDetailPage = lazy(() => import("@/pages/admin-user-detail"));
 const AdminVerificationDetailPage = lazy(() => import("@/pages/admin-verification-detail"));
@@ -55,6 +54,17 @@ const AdminEmployeeDetailPage = lazy(() => import("@/pages/admin-employee-detail
 const AcceptInvitationPage = lazy(() => import("@/pages/accept-invitation"));
 const OrganisationControlCentrePage = lazy(() => import("@/pages/organization-control-centre"));
 const DietaryPage = lazy(() => import("@/pages/dietary"));
+
+let topRoutesPrefetched = false;
+export function prefetchTopRoutes() {
+  if (topRoutesPrefetched) return;
+  topRoutesPrefetched = true;
+  void import("@/pages/smart-map");
+  void import("@/pages/categories");
+  void import("@/pages/dietary");
+  void import("@/pages/cart");
+  void import("@/pages/login");
+}
 
 function SmartLoginAlias() {
   const search = useSearch();
