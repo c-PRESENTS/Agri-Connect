@@ -923,6 +923,7 @@ export async function listOrganisationApplications() {
 }
 
 export async function createOrganisationApplication(input: {
+  applicantUserId?: string;
   organisationName: string;
   officialEmail: string;
   region?: string;
@@ -936,18 +937,43 @@ export async function createOrganisationApplication(input: {
   if (input.memberCount !== undefined) applicationData.memberCount = input.memberCount;
   if (input.primaryCrop?.trim()) applicationData.primaryCrop = input.primaryCrop.trim();
   if (input.contactPerson?.trim()) applicationData.contactPerson = input.contactPerson.trim();
+  if (input.applicantUserId) {
+    const existing = await pool.query(
+      `SELECT * FROM organisation_applications
+        WHERE applicant_user_id=$1 AND status IN ('pending_review','documents_required')
+        ORDER BY created_at DESC LIMIT 1`,
+      [input.applicantUserId],
+    );
+    if (existing.rows[0]) return existing.rows[0];
+  }
   const created = await pool.query(
-    `INSERT INTO organisation_applications(id, organisation_name, official_email, status, submitted_at, application_data, created_at, updated_at)
-     VALUES($1, $2, $3, 'pending_review', now(), $4, now(), now())
+    `INSERT INTO organisation_applications
+       (id, applicant_user_id, organisation_name, official_email, status, submitted_at, application_data, created_at, updated_at)
+     VALUES($1, $2, $3, $4, 'pending_review', now(), $5, now(), now())
      RETURNING *`,
     [
       id,
+      input.applicantUserId ?? null,
       input.organisationName.trim(),
       input.officialEmail.trim().toLowerCase(),
       applicationData,
     ]
   );
   return created.rows[0];
+}
+
+export async function listApplicantOrganisationApplications(userId: string) {
+  const result = await pool.query(
+    `SELECT id, organisation_id AS "organisationId", organisation_name AS "organisationName",
+            official_email AS "officialEmail", status, submitted_at AS "submittedAt",
+            reviewed_at AS "reviewedAt", review_reason AS "reviewReason",
+            created_at AS "createdAt", updated_at AS "updatedAt"
+       FROM organisation_applications
+      WHERE applicant_user_id=$1
+      ORDER BY COALESCE(submitted_at,created_at) DESC`,
+    [userId],
+  );
+  return result.rows;
 }
 
 export async function reviewOrganisationApplication(input: { id: string; status: "approved" | "rejected" | "documents_required"; reason: string; actorUserId: string; organisationId: string; membershipId: string | null; requestId: string | null }) {
@@ -970,6 +996,96 @@ export async function reviewOrganisationApplication(input: { id: string; status:
           VALUES('external',$1,$2,$3,'approved',now(),jsonb_build_object('applicationId',$4)) RETURNING id`,
         [application.organisation_name, `organisation-${input.id.toLowerCase()}`, application.official_email, input.id]);
         linkedOrganisationId = created.rows[0].id;
+      }
+      if (application.applicant_user_id) {
+        const organisationRole = await client.query(
+          `INSERT INTO admin_roles
+             (id,organisation_id,scope,code,name,description,is_system,is_super_admin)
+           VALUES
+             ($1,$2,'organisation','organisation_owner','Organisation Owner',
+              'Designated owner of this approved organisation.',true,false)
+           ON CONFLICT (organisation_id,scope,code) DO UPDATE
+             SET name=EXCLUDED.name,description=EXCLUDED.description,updated_at=now()
+           RETURNING id`,
+          [`role_organisation_owner_${linkedOrganisationId}`, linkedOrganisationId],
+        );
+        await client.query(
+          `INSERT INTO admin_role_permissions(role_id,permission_id)
+           SELECT $1,p.id FROM admin_permissions p
+            WHERE p.code IN ('dashboard.view','employees.view')
+           ON CONFLICT DO NOTHING`,
+          [organisationRole.rows[0].id],
+        );
+        await client.query(
+          `INSERT INTO organisation_memberships
+             (organisation_id,user_id,role_id,status,accepted_at)
+           VALUES ($1,$2,$3,'active',now())
+           ON CONFLICT (organisation_id,user_id) DO UPDATE
+             SET role_id=EXCLUDED.role_id,updated_at=now()
+           WHERE organisation_memberships.status='active'`,
+          [linkedOrganisationId, application.applicant_user_id, organisationRole.rows[0].id],
+        );
+
+        const globalRole = await client.query(
+          `INSERT INTO admin_roles
+             (id,organisation_id,scope,code,name,description,is_system,is_super_admin)
+           VALUES
+             ('role_platform_organisation_admin','agriconnect-platform','platform',
+              'organisation_global_admin','Organisation Global Admin',
+              'Approved organisation administrator with platform data access.',true,false)
+           ON CONFLICT (organisation_id,scope,code) DO UPDATE
+             SET name=EXCLUDED.name,description=EXCLUDED.description,updated_at=now()
+           RETURNING id`,
+        );
+        const globalRoleId = globalRole.rows[0].id as string;
+        await client.query(
+          `INSERT INTO admin_role_permissions(role_id,permission_id)
+           SELECT $1,p.id
+             FROM admin_permissions p
+            WHERE p.code NOT IN (
+              'employees.view','employees.invite','employees.edit','employees.deactivate',
+              'employees.manage_permissions','organisations.review','organisations.approve',
+              'organisations.view','organisations.suspend','organisations.manage',
+              'security.manage','data.request_backup'
+            )
+           ON CONFLICT DO NOTHING`,
+          [globalRoleId],
+        );
+        await client.query(
+          `DELETE FROM admin_role_permissions rp
+            USING admin_permissions p
+           WHERE rp.permission_id=p.id AND rp.role_id=$1
+             AND p.code IN (
+               'employees.view','employees.invite','employees.edit','employees.deactivate',
+               'employees.manage_permissions','organisations.view','organisations.review',
+               'organisations.approve','organisations.suspend','organisations.manage',
+               'security.manage','data.request_backup'
+             )`,
+          [globalRoleId],
+        );
+        await client.query(
+          `INSERT INTO organisation_memberships
+             (organisation_id,user_id,role_id,status,accepted_at)
+           SELECT 'agriconnect-platform',$1,$2,'active',now()
+            WHERE NOT EXISTS (
+              SELECT 1 FROM organisation_memberships
+               WHERE organisation_id='agriconnect-platform' AND user_id=$1
+            )
+           ON CONFLICT (organisation_id,user_id) DO NOTHING`,
+          [application.applicant_user_id, globalRoleId],
+        );
+        await client.query(
+          `UPDATE organisation_memberships membership
+              SET role_id=$2,updated_at=now()
+             WHERE membership.organisation_id='agriconnect-platform'
+               AND membership.user_id=$1
+               AND membership.status='active'
+               AND NOT EXISTS (
+                 SELECT 1 FROM admin_roles existing_role
+                  WHERE existing_role.id=membership.role_id AND existing_role.is_super_admin=true
+               )`,
+          [application.applicant_user_id, globalRoleId],
+        );
       }
     }
     const updated = await client.query(`UPDATE organisation_applications SET organisation_id=$2,status=$3,reviewed_by=$4,

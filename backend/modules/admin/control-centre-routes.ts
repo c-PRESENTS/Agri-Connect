@@ -31,6 +31,7 @@ import {
   listControlCentreOrganisations,
   listControlCentreResources,
   listDataRequests,
+  listApplicantOrganisationApplications,
   listOrganisationApplications,
   mutateControlCentreResource,
   requestAdminBackup,
@@ -59,6 +60,7 @@ import {
 } from "../../organisations/category-explorer-repository";
 import { changeAdminUserStatus } from "../../organisations/admin-user-service";
 import { recordAdminAuditEvent } from "../../organisations/repository";
+import { authStorage } from "../../auth/storage";
 import { storage } from "../../storage";
 
 const idSchema = z.string().trim().min(1).max(160).regex(/^[A-Za-z0-9._:-]+$/);
@@ -121,7 +123,14 @@ function modulePermission(kind: "read" | "manage") {
 }
 
 function requirePlatformSuperAdmin(req: Request, res: Response, next: NextFunction) {
-  if (!req.adminAccess?.role?.isSuperAdmin || req.adminAccess.organisation?.id !== "agriconnect-platform") {
+  const platformMembership = req.adminAccess?.organisation?.id === "agriconnect-platform";
+  const designatedOrganisationAdmin =
+    req.adminAccess?.role?.code === "organisation_global_admin" &&
+    req.adminAccess.role.scope === "platform";
+  if (
+    !platformMembership ||
+    (!req.adminAccess?.role?.isSuperAdmin && !designatedOrganisationAdmin)
+  ) {
     return res.status(403).json({ error: "Platform Super Admin access is required", code: "SUPER_ADMIN_REQUIRED" });
   }
   next();
@@ -156,6 +165,43 @@ function sendError(error: unknown, res: Response) {
 }
 
 export function registerOrganisationControlCentreRoutes(app: Express) {
+  app.get("/api/organisation/applications/me", isAuthenticated, async (req, res) => {
+    try {
+      const userId = req.session.userId!;
+      return res.json({
+        applications: await listApplicantOrganisationApplications(userId),
+      });
+    } catch (error) {
+      return sendError(error, res);
+    }
+  });
+
+  app.post("/api/organisation/applications", isAuthenticated, async (req, res) => {
+    try {
+      const userId = req.session.userId!;
+      const user = await authStorage.getUser(userId);
+      if (!user?.email?.trim()) {
+        return res.status(400).json({ error: "Add an email to your account before applying.", code: "ORGANISATION_EMAIL_REQUIRED" });
+      }
+      const input = z.object({
+        organisationName: z.string().trim().min(2).max(200),
+        region: z.string().trim().max(180).optional(),
+        memberCount: z.coerce.number().int().min(0).max(10_000_000).optional(),
+        primaryCrop: z.string().trim().max(200).optional(),
+        contactPerson: z.string().trim().max(180).optional(),
+      }).parse(req.body);
+      const created = await createOrganisationApplication({
+        ...input,
+        officialEmail: user.email,
+        applicantUserId: userId,
+        contactPerson: input.contactPerson || [user.firstName, user.lastName].filter(Boolean).join(" ") || undefined,
+      });
+      return res.status(201).json({ application: created });
+    } catch (error) {
+      return sendError(error, res);
+    }
+  });
+
   app.get("/api/admin/organisations", isAuthenticated, requireAdminPermission("dashboard.view"), requirePlatformSuperAdmin, async (req, res) => {
     try { return res.json(await listControlCentreOrganisations(req.session.userId!, req.adminAccess?.role?.isSuperAdmin === true)); }
     catch (error) { return sendError(error, res); }

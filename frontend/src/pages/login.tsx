@@ -74,7 +74,15 @@ export default function LoginPage() {
               <a data-testid="login-btn" href={signInUrl} className="mt-7 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#173f35] text-sm font-black text-white hover:bg-[#255c4c]">
                 Continue with Replit <ArrowRight className="h-4 w-4" />
               </a>
-              <p className="mt-5 text-center text-xs leading-5 text-slate-500">Organisation and student controls appear automatically only when your verified email has already been approved.</p>
+              {search.get("error") === "not-approved" && (
+                <a href="/organisation/apply" className="mt-4 block rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-center text-sm font-bold text-emerald-900 hover:bg-emerald-100">
+                  Request organization administrator access
+                </a>
+              )}
+              <p className="mt-5 text-center text-xs leading-5 text-slate-500">
+                Organization access requires administrator approval.{" "}
+                <a href="/organisation/apply" className="font-bold text-emerald-800 underline">Apply for administrator access</a>
+              </p>
             </>
           ) : (
             <>

@@ -47,6 +47,7 @@ const ProfileCompletionPage = lazy(() => import("@/pages/profile-completion"));
 const StudentHelpPointPage = lazy(() => import("@/pages/student-help-point"));
 const FulfillmentPage = lazy(() => import("@/pages/fulfillment"));
 const RegionalOrganisationPage = lazy(() => import("@/pages/regional-organisation"));
+const OrganisationApplicationPage = lazy(() => import("@/pages/organisation-application"));
 const AdminUserDetailPage = lazy(() => import("@/pages/admin-user-detail"));
 const AdminVerificationDetailPage = lazy(() => import("@/pages/admin-verification-detail"));
 const AdminProductDetailPage = lazy(() => import("@/pages/admin-product-detail"));
@@ -298,6 +299,9 @@ export function AppRoutes() {
       </Route>
       <Route path="/regional-organisation">
         <ProtectedRoute><RegionalOrganisationPage /></ProtectedRoute>
+      </Route>
+      <Route path="/organisation/apply">
+        <ProtectedRoute><OrganisationApplicationPage /></ProtectedRoute>
       </Route>
       <Route path="/sellers/:id" component={SellerProfilePage} />
       <Route path="/sellers" component={SellerPage} />
