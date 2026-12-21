@@ -1,6 +1,6 @@
 import { aiProviderConfigured } from "../ai/provider";
-import { inspectStripeConnection } from "../payments/stripe-connection";
 import { getConfiguredStripeSecretKey, hasStripeWebhookSecret } from "../payments/stripe";
+import { isCheckoutEnabled } from "../payments/checkout-availability";
 import { hasApprovedNotificationTestRecipients, inspectEmailConnection } from "../notifications/delivery";
 import { listAdapters } from "../shipping/adapters";
 import { pool } from "../config/db";
@@ -15,13 +15,14 @@ export type ServiceReadiness = {
 export async function getServiceReadiness() {
   await ensureServiceActivityStore();
   const checkedAt = new Date().toISOString();
-  const [stripe, email, aiEvidence] = await Promise.all([
-    inspectStripeConnection(), inspectEmailConnection(),
+  const [email, aiEvidence] = await Promise.all([
+    inspectEmailConnection(),
     pool.query(`SELECT max(completed_at) AS "lastSuccess" FROM ai_workflow_runs
       WHERE status='completed' AND kind IN ('buyer_assistance','seller_listing','support_triage','image_assist')
         AND completed_at>now()-interval '24 hours'`),
   ]);
   const aiVerified = aiProviderConfigured() && Boolean(aiEvidence.rows[0]?.lastSuccess);
+  const stripeKey = getConfiguredStripeSecretKey();
   const entry = (id: string, name: string, configured: boolean, verified: boolean, reasons: string[],
     status?: ServiceStatus, timestamp = checkedAt): ServiceReadiness => ({
     id, name, configured, connectionVerified: verified, workflowReady: false,
@@ -32,11 +33,12 @@ export async function getServiceReadiness() {
       aiVerified ? "A workflow succeeded within the last 24 hours" : aiProviderConfigured() ? "Provider configured; successful request not yet verified" : "AI provider authorization required",
       "Draft-only assistance; no purchases, sends, or administrative actions",
     ], aiVerified ? "live" : undefined),
-    entry("stripe", "Stripe payments", stripe.connected || Boolean(getConfiguredStripeSecretKey()), stripe.connected, [
-      ...(stripe.connected ? [stripe.testMode ? "Sandbox account verified" : "Connected account is live; connector writes are blocked"] : ["Account connection could not be verified"]),
+    entry("stripe", "Stripe payments", Boolean(stripeKey), false, [
+      ...(isCheckoutEnabled() ? [] : ["New checkout is disabled until explicitly re-enabled"]),
+      ...(stripeKey ? ["API key is configured; live provider status has not been verified"] : ["Stripe account setup required in Publishing"]),
       ...(!hasStripeWebhookSecret() ? ["Webhook signing secret required"] : []),
       "Checkout also requires approved seller, country, currency, tax and payment configuration",
-    ], stripe.connected ? stripe.testMode ? "test-only" : "degraded" : getConfiguredStripeSecretKey() ? "connected" : "unconfigured", stripe.checkedAt),
+    ], stripeKey?.startsWith("sk_test_") ? "test-only" : stripeKey ? "degraded" : "unconfigured"),
     entry("email", "SendGrid email", email.configured || Boolean(process.env.SENDGRID_API_KEY), email.configured, [
       ...(!email.configured ? ["SendGrid connection required"] : []),
       ...(!email.verifiedSender ? ["Verified sender address required"] : []),

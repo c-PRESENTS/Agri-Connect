@@ -15,12 +15,15 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useCurrency } from "@/contexts/currency-context";
 import { CheckoutProgress } from "@/components/checkout-progress";
 import { SafeProductImage } from "@/components/safe-product-image";
+import { useCheckoutAvailability } from "@/hooks/use-checkout-availability";
 
 export default function CartPage() {
   const [, setLocation] = useLocation();
   const { t } = useTranslation();
   const { format } = useCurrency();
   const { isAuthenticated } = useAuth();
+  const checkoutStatus = useCheckoutAvailability();
+  const checkoutEnabled = checkoutStatus.data?.enabled === true;
   const { items, total: subtotal, isLoading, isError, refetch, updateItem, removeItem, clearCart } = useCart();
 
   // Fulfilment is selected per farmer during checkout. Catalog prices are
@@ -99,6 +102,7 @@ export default function CartPage() {
         <Button
           className="flex-1 gap-2 h-11 text-sm font-semibold"
           onClick={handleCheckout}
+          disabled={!checkoutEnabled}
           data-testid="button-checkout-mobile"
         >
           {t("cart.checkout", "Checkout")}
@@ -114,6 +118,11 @@ export default function CartPage() {
           {t("cart.title", "Your Cart")}{" "}
           <span className="text-base font-bold text-muted-foreground sm:text-lg">({items.length})</span>
         </h1>
+        {!checkoutEnabled && (
+          <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950">
+            Checkout is temporarily unavailable while payment setup is paused. You can keep browsing and save items in your cart.
+          </div>
+        )}
 
         <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px] 2xl:grid-cols-[minmax(0,1fr)_390px]">
         <Card className="overflow-hidden rounded-2xl border border-border/80 shadow-sm">
@@ -299,6 +308,7 @@ export default function CartPage() {
               <Button
                 className="h-12 w-full gap-2 bg-amber-400 hover:bg-amber-500 text-black border border-amber-500/50 px-4 text-sm sm:text-[15px] font-black uppercase tracking-wider rounded-xl shadow-md transition-transform hover:scale-[1.01] cursor-pointer"
                 onClick={handleCheckout}
+                disabled={!checkoutEnabled}
                 data-testid="button-checkout"
               >
                 <span>

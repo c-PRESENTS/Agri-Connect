@@ -7,7 +7,6 @@ import {
   getConfiguredStripeSecretKey,
   hasStripeWebhookSecret,
 } from "./stripe";
-import { connectorStripeTestMode, inspectStripeConnection } from "./stripe-connection";
 
 export interface ProviderReadiness {
   provider: PaymentProvider;
@@ -30,7 +29,7 @@ function configured(...names: string[]): boolean {
 
 function credentialsConfigured(provider: PaymentProvider): boolean {
   if (provider === "stripe") {
-    return Boolean((getConfiguredStripeSecretKey() || connectorStripeTestMode()) && hasStripeWebhookSecret());
+    return Boolean(getConfiguredStripeSecretKey() && hasStripeWebhookSecret());
   }
   if (provider === "paypal") {
     return configured(
@@ -47,7 +46,7 @@ function credentialsConfigured(provider: PaymentProvider): boolean {
 function credentialModeMatches(provider: PaymentProvider): boolean {
   const live = paymentRuntimeConfig.mode === "live";
   if (provider === "stripe") {
-    if (!getConfiguredStripeSecretKey()) return !live && connectorStripeTestMode();
+    if (!getConfiguredStripeSecretKey()) return false;
     return (
       getConfiguredStripeSecretKey()?.startsWith(
         live ? "sk_live_" : "sk_test_",
@@ -172,7 +171,6 @@ function isAuthenticationFailure(error: unknown): boolean {
 
 export class ProviderActivationService {
   async validate(provider: PaymentProvider, probeProvider = true): Promise<ProviderReadiness> {
-    if (provider === "stripe" && !getConfiguredStripeSecretKey()) await inspectStripeConnection();
     const reasons: string[] = [];
     const config = await paymentOperationsRepository.getProviderConfig(provider);
     const credentials = credentialsConfigured(provider);

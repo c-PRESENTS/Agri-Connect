@@ -1,9 +1,9 @@
 import { paymentRuntimeConfig, type PaymentCurrency } from "./config";
+import { isCheckoutEnabled } from "./checkout-availability";
 import { paymentOperationsRepository } from "../repositories/payment-operations-repository";
 import { providerRegistry } from "./provider-registry";
 import type { ProviderName, VerifiedProviderCapabilities } from "./types";
 import { hasStripeTestSecretKey, hasStripeWebhookSecret } from "./stripe";
-import { inspectStripeConnection } from "./stripe-connection";
 import { hasRazorpayTestCredentials, hasRazorpayWebhookSecret } from "./razorpay";
 import { hasPayPalSandboxCredentials } from "./paypal";
 import { marketplaceSellerVerified } from "../seller-verification/capabilities";
@@ -25,7 +25,9 @@ export class EligibilityService {
     allocationCount: number,
     options: { allowUiPreview?: boolean; buyerCountry?: string; paymentMethod?: string } = {},
   ): Promise<PaymentEligibility> {
-    if (provider === "stripe" && !hasStripeTestSecretKey()) await inspectStripeConnection();
+    if (!isCheckoutEnabled()) {
+      return { provider, eligible: false, reasons: ["checkout_temporarily_disabled"] };
+    }
     const reasons: string[] = [];
     const mvpMode = paymentRuntimeConfig.mvpModeEnabled;
     if (provider !== "mock" && sellerIds.length) {

@@ -39,6 +39,7 @@ import {
   verifyCheckoutTurnstile,
   type TurnstileVerification,
 } from "../../security/turnstile";
+import { checkoutUnavailableResponse, isCheckoutEnabled, requireCheckoutEnabled } from "../../payments/checkout-availability";
 
 interface PaymentRouteDeps {
   getUserId(req: Request): string | undefined;
@@ -301,7 +302,16 @@ async function cashEligibility(quote: NonNullable<Awaited<ReturnType<typeof paym
 }
 
 export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): void {
+  app.get("/api/checkout/status", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      enabled: isCheckoutEnabled(),
+      message: "Checkout is temporarily unavailable. You can keep browsing and save items in your cart.",
+    });
+  });
+
   app.get("/api/payments/methods", isAuthenticated, async (req, res) => {
+    if (!isCheckoutEnabled()) return res.status(503).json(checkoutUnavailableResponse());
     try {
       const userId = deps.getUserId(req)!;
       const quoteId = z.string().uuid().parse(req.query.quoteId);
@@ -397,7 +407,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
     }
   });
 
-  app.post("/api/checkout/quotes", isAuthenticated, async (req, res) => {
+  app.post("/api/checkout/quotes", isAuthenticated, requireCheckoutEnabled, async (req, res) => {
     try {
       const userId = deps.getUserId(req)!;
       const input = quoteSchema.parse(req.body);
@@ -699,7 +709,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
     }
   });
 
-  app.post("/api/checkout/cash-orders", isAuthenticated, async (req, res) => {
+  app.post("/api/checkout/cash-orders", isAuthenticated, requireCheckoutEnabled, async (req, res) => {
     let stage = "validate_request";
     try {
       const userId = deps.getUserId(req)!;
@@ -836,7 +846,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
     }
   });
 
-  app.post("/api/checkout/intents", isAuthenticated, async (req, res) => {
+  app.post("/api/checkout/intents", isAuthenticated, requireCheckoutEnabled, async (req, res) => {
     let stage = "validate_request";
     try {
       const userId = deps.getUserId(req)!;
@@ -1157,7 +1167,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
     res.json(cancelled);
   });
 
-  app.post("/api/payments/attempts/:attemptId/retry", isAuthenticated, async (_req, res) => {
+  app.post("/api/payments/attempts/:attemptId/retry", isAuthenticated, requireCheckoutEnabled, async (_req, res) => {
     res.status(409).json({ error: "A fresh quote is required before retrying", code: "quote_required" });
   });
 

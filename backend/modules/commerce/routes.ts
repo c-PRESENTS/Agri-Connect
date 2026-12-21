@@ -30,6 +30,7 @@ import { paymentRepository } from "../../repositories/payment-repository";
 import { sellerVerificationRepository } from "../../repositories/seller-verification-repository";
 import { regionalMarketplaceRepository } from "../../repositories/regional-marketplace-repository";
 import { refundService } from "../../payments/refund-service";
+import { requireCheckoutEnabled } from "../../payments/checkout-availability";
 
 interface CommerceRouteDeps {
   getUserId(req: Request): string | undefined;
@@ -544,7 +545,7 @@ export function registerCommerceRoutes(app: Express, deps: CommerceRouteDeps): v
     }
   });
 
-  app.post("/api/orders", isAuthenticated, async (req, res) => {
+  app.post("/api/orders", isAuthenticated, requireCheckoutEnabled, async (req, res) => {
     try {
       const userId = getUserId(req)!;
       const parsed = createOrderSchema.parse(req.body);
@@ -606,7 +607,7 @@ export function registerCommerceRoutes(app: Express, deps: CommerceRouteDeps): v
     }
   });
 
-  app.post("/api/paypal/orders/:orderId", isAuthenticated, async (req, res) => {
+  app.post("/api/paypal/orders/:orderId", isAuthenticated, requireCheckoutEnabled, async (req, res) => {
     try {
       const order = await storage.getOrder(req.params.orderId);
       if (!order || order.buyerId !== getUserId(req)!) return res.status(404).json({ error: "Order not found" });
@@ -657,7 +658,7 @@ export function registerCommerceRoutes(app: Express, deps: CommerceRouteDeps): v
     } catch { res.status(500).json({ error: "PayPal webhook failed" }); }
   });
 
-  app.post("/api/razorpay/orders/:orderId", isAuthenticated, async (req, res) => {
+  app.post("/api/razorpay/orders/:orderId", isAuthenticated, requireCheckoutEnabled, async (req, res) => {
     try {
       const order = await storage.getOrder(req.params.orderId);
       if (!order || order.buyerId !== getUserId(req)!) return res.status(404).json({ error: "Order not found" });
@@ -701,7 +702,7 @@ export function registerCommerceRoutes(app: Express, deps: CommerceRouteDeps): v
   });
 
   // ===== Stripe Checkout =====
-  app.post("/api/stripe/create-checkout-session", isAuthenticated, async (req, res) => {
+  app.post("/api/stripe/create-checkout-session", isAuthenticated, requireCheckoutEnabled, async (req, res) => {
     let createdOrderId: string | undefined;
     try {
       const userId = getUserId(req)!;

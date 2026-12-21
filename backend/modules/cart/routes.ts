@@ -9,6 +9,7 @@ import {
 } from "@shared/schema";
 import type { OrderItem } from "@shared/schema";
 import { isAuthenticated } from "../../auth";
+import { requireCheckoutEnabled } from "../../payments/checkout-availability";
 import { storage } from "../../storage";
 import { sellerVerificationRepository } from "../../repositories/seller-verification-repository";
 import { regionalMarketplaceRepository } from "../../repositories/regional-marketplace-repository";
@@ -122,7 +123,7 @@ export function registerCartRoutes(app: Express, deps: CartRouteDeps): void {
     }
   });
 
-  app.post("/api/cart/checkout", isAuthenticated, async (req, res) => {
+  app.post("/api/cart/checkout", isAuthenticated, requireCheckoutEnabled, async (req, res) => {
     try {
       const userId = deps.getUserId(req)!;
       const { deliveryAddress, deliveryMethod, shippingChoices, deliveryAddressStruct } = cartCheckoutSchema.parse(req.body);

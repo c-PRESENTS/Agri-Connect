@@ -25,6 +25,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator";
 import { TopNavigation } from "@/components/top-navigation";
 import { useAuth } from "@/hooks/use-auth";
+import { useCheckoutAvailability } from "@/hooks/use-checkout-availability";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { COUNTRIES } from "@/lib/countries";
@@ -98,6 +99,8 @@ function checkoutErrorMessage(error: Error): string {
 export default function CheckoutPage() {
   const [, navigate] = useLocation();
   const { user, isAuthenticated, isLoading: isAuthLoading } = useAuth();
+  const checkoutStatus = useCheckoutAvailability();
+  const checkoutEnabled = checkoutStatus.data?.enabled === true;
   const { toast } = useToast();
   const { currency, format, rates, ratesStale, ratesUnavailable } = useCurrency();
   const [step, setStep] = useState<1 | 2>(1);
@@ -460,6 +463,23 @@ export default function CheckoutPage() {
         <div className="flex justify-center py-32">
           <Loader2 className="h-6 w-6 animate-spin text-primary" />
         </div>
+      </div>
+    );
+  }
+
+  if (!checkoutEnabled) {
+    return (
+      <div className="min-h-screen bg-background">
+        <TopNavigation />
+        <main className="mx-auto max-w-2xl px-4 py-20">
+          <div role="status" className="rounded-2xl border border-amber-300 bg-amber-50 p-6 text-center text-amber-950 shadow-sm">
+            <h1 className="text-2xl font-black">Checkout is temporarily unavailable</h1>
+            <p className="mt-3 text-sm leading-6">
+              Payment setup is paused. Your cart is unchanged; you can return to it or keep browsing.
+            </p>
+            <Button className="mt-5" onClick={() => navigate("/cart")}>Return to cart</Button>
+          </div>
+        </main>
       </div>
     );
   }
