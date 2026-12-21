@@ -4,7 +4,12 @@ import { ReplitConnectors } from "@replit/connectors-sdk";
 import { pool } from "../config/db";
 import { canRunWorkflow, imageAssistInput, voiceResponse, workflowInput, workflowSystem } from "../ai/workflow-contract";
 import { inspectStripeConnection, stripeConnectorFetch } from "../payments/stripe-connection";
-import { deliverNotification, inspectEmailConnection, isWhatsappSessionAllowed } from "../notifications/delivery";
+import {
+  deliverNotification,
+  inspectEmailConnection,
+  isApprovedNotificationTestRecipient,
+  isWhatsappSessionAllowed,
+} from "../notifications/delivery";
 import { completeAI } from "../ai/provider";
 
 test("workflow contract rejects injected roles, unbounded history and malformed locale", () => {
@@ -78,6 +83,7 @@ test("Stripe probe failures never mark an account connected", async () => {
 test("notification records skipped, accepted and failed separately without real external delivery", async () => {
   const oldEnabled = process.env.NOTIFICATIONS_ENABLED;
   const oldSender = process.env.SENDGRID_FROM_EMAIL;
+  const oldApprovedRecipients = process.env.NOTIFICATIONS_APPROVED_TEST_RECIPIENTS;
   let accepted = true;
   let posts = 0;
   const statements: unknown[][] = [];
@@ -99,9 +105,20 @@ test("notification records skipped, accepted and failed separately without real 
     process.env.SENDGRID_FROM_EMAIL = "verified@example.invalid";
     process.env.NOTIFICATIONS_ENABLED = "true";
     await inspectEmailConnection(true);
+    assert.equal(isApprovedNotificationTestRecipient("recipient@example.invalid"), false);
+    const blocked = await deliverNotification({ to: { email: "recipient@example.invalid" }, subject: "test", body: "test" });
+    assert.equal(blocked.attempts[0].status, "skipped");
+    assert.equal(blocked.attempts[0].reason, "approved_test_recipient_required");
+    assert.equal(posts, 0);
+
+    process.env.NOTIFICATIONS_APPROVED_TEST_RECIPIENTS = " Recipient@example.invalid ";
+    assert.equal(isApprovedNotificationTestRecipient("recipient@example.invalid"), true);
     const success = await deliverNotification({ to: { email: "recipient@example.invalid" }, subject: "test", body: "test" });
     assert.equal(success.attempts[0].status, "accepted");
     assert.match(success.attempts[0].reason, /not_delivery_confirmed/);
+    const unapproved = await deliverNotification({ to: { email: "someone-else@example.invalid" }, subject: "test", body: "test" });
+    assert.equal(unapproved.attempts[0].status, "skipped");
+    assert.equal(posts, 1);
     accepted = false;
     const failure = await deliverNotification({ to: { email: "recipient@example.invalid" }, subject: "test", body: "test" });
     assert.deepEqual(failure.channels, []);
@@ -110,6 +127,8 @@ test("notification records skipped, accepted and failed separately without real 
   } finally {
     if (oldEnabled === undefined) delete process.env.NOTIFICATIONS_ENABLED; else process.env.NOTIFICATIONS_ENABLED = oldEnabled;
     if (oldSender === undefined) delete process.env.SENDGRID_FROM_EMAIL; else process.env.SENDGRID_FROM_EMAIL = oldSender;
+    if (oldApprovedRecipients === undefined) delete process.env.NOTIFICATIONS_APPROVED_TEST_RECIPIENTS;
+    else process.env.NOTIFICATIONS_APPROVED_TEST_RECIPIENTS = oldApprovedRecipients;
     query.mock.restore(); proxy.mock.restore();
   }
 });

@@ -1,7 +1,7 @@
 import { aiProviderConfigured } from "../ai/provider";
 import { inspectStripeConnection } from "../payments/stripe-connection";
 import { getConfiguredStripeSecretKey, hasStripeWebhookSecret } from "../payments/stripe";
-import { inspectEmailConnection } from "../notifications/delivery";
+import { hasApprovedNotificationTestRecipients, inspectEmailConnection } from "../notifications/delivery";
 import { listAdapters } from "../shipping/adapters";
 import { pool } from "../config/db";
 import { ensureServiceActivityStore } from "./activity-store";
@@ -40,15 +40,18 @@ export async function getServiceReadiness() {
     entry("email", "SendGrid email", email.configured || Boolean(process.env.SENDGRID_API_KEY), email.configured, [
       ...(!email.configured ? ["SendGrid connection required"] : []),
       ...(!email.verifiedSender ? ["Verified sender address required"] : []),
+      ...(!hasApprovedNotificationTestRecipients() ? ["Approved test recipient required"] : []),
       ...(process.env.NOTIFICATIONS_ENABLED !== "true" ? ["Outbound notifications are disabled"] : []),
       "Accepted by provider is not confirmed delivery",
-    ], email.configured && email.verifiedSender && process.env.NOTIFICATIONS_ENABLED === "true" ? "connected" : email.configured ? "degraded" : "unconfigured", email.checkedAt),
+    ], email.configured && email.verifiedSender && hasApprovedNotificationTestRecipients() && process.env.NOTIFICATIONS_ENABLED === "true" ? "connected" : email.configured ? "degraded" : "unconfigured", email.checkedAt),
     entry("whatsapp", "WhatsApp messages", Boolean(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID), false,
       ["Requires authorized account, explicit opt-in and a recent inbound WhatsApp conversation or approved template"]),
   ];
   services[0].workflowReady = aiVerified;
   const emailEntry = services.find((service) => service.id === "email")!;
-  emailEntry.workflowReady = email.verifiedSender && process.env.NOTIFICATIONS_ENABLED === "true";
+  emailEntry.workflowReady = email.verifiedSender
+    && hasApprovedNotificationTestRecipients()
+    && process.env.NOTIFICATIONS_ENABLED === "true";
   for (const adapter of listAdapters()) services.push(entry(adapter.name, adapter.name === "dpd" ? "DPD delivery" : "Royal Mail delivery",
     adapter.live, false, [adapter.live ? "Credentials present; account booking and tracking not verified" : "Carrier account authorization required",
       "Country, service and product restrictions remain enforced"]));

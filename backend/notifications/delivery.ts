@@ -30,6 +30,23 @@ export async function inspectEmailConnection(force = false) {
   return emailObservation;
 }
 
+function approvedNotificationTestRecipients(): Set<string> {
+  return new Set(
+    (process.env.NOTIFICATIONS_APPROVED_TEST_RECIPIENTS ?? "")
+      .split(",")
+      .map((email) => email.trim().toLowerCase())
+      .filter((email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)),
+  );
+}
+
+export function hasApprovedNotificationTestRecipients(): boolean {
+  return approvedNotificationTestRecipients().size > 0;
+}
+
+export function isApprovedNotificationTestRecipient(email: string): boolean {
+  return approvedNotificationTestRecipients().has(email.trim().toLowerCase());
+}
+
 export function isWhatsappSessionAllowed(policy?: { optedIn: boolean; lastInboundAt: string }, now = Date.now()) {
   const timestamp = policy ? Date.parse(policy.lastInboundAt) : NaN;
   return Boolean(policy?.optedIn && Number.isFinite(timestamp) && timestamp <= now && now - timestamp < 24 * 60 * 60 * 1000);
@@ -53,6 +70,8 @@ export async function deliverNotification(input: {
           const state = await inspectEmailConnection();
           if (!state.configured || !state.verifiedSender) {
             result.reason = "verified_email_sender_required";
+          } else if (!isApprovedNotificationTestRecipient(input.to.email!)) {
+            result.reason = "approved_test_recipient_required";
           } else {
             const response = await emailRequest("/v3/mail/send", "POST", {
               personalizations: [{ to: [{ email: input.to.email }] }],
