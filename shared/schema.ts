@@ -21,6 +21,7 @@ export * from "./models/user-addresses";
 export * from "./models/seller-verification";
 export * from "./models/logistics-collaboration";
 export * from "./models/regional-marketplace";
+export * from "./models/service-activity";
 
 // Categories
 export interface Category {

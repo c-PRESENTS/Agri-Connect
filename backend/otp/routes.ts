@@ -7,6 +7,7 @@ import { authStorage } from "../auth/storage";
 import { regenerateSessionPreservingGuestCart } from "../auth";
 import { recordAccountLoginEvent } from "../auth/login-events";
 import { establishSessionOrMfaChallenge } from "../auth/session-security";
+import { deliverNotification, inspectEmailConnection } from "../notifications/delivery";
 
 const sendOtpSchema = z.object({
   phone: z.string().min(8).max(20).regex(/^\+?[\d\s\-()]+$/, "Invalid phone number"),
@@ -19,39 +20,12 @@ const verifyOtpSchema = z.object({
 });
 
 async function sendOtpViaSendGrid(toEmail: string, code: string, ttlMs: number): Promise<boolean> {
-  const apiKey = process.env.SENDGRID_API_KEY;
-  const fromEmail = process.env.SENDGRID_FROM_EMAIL || "noreply@agriconnect.app";
-  if (!apiKey) return false;
   try {
-    const res = await fetch("https://api.sendgrid.com/v3/mail/send", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        personalizations: [{ to: [{ email: toEmail }] }],
-        from: { email: fromEmail, name: "AgriConnect" },
-        subject: "Your AgriConnect login code",
-        content: [
-          {
-            type: "text/html",
-            value: `<div style="font-family:sans-serif;max-width:480px;margin:0 auto;">
-              <h2 style="color:#16a34a;">AgriConnect</h2>
-              <p>Your one-time login code is:</p>
-              <div style="font-size:32px;font-weight:bold;letter-spacing:8px;text-align:center;
-                          padding:16px;background:#f0fdf4;border-radius:8px;color:#16a34a;">
-                ${code}
-              </div>
-              <p style="color:#666;">Valid for ${ttlMs / 1000 / 60} minutes.</p>
-              <hr style="border:none;border-top:1px solid #e5e7eb;margin:24px 0;" />
-              <p style="color:#999;font-size:12px;">If you did not request this code, ignore this email.</p>
-            </div>`,
-          },
-        ],
-      }),
+    const result = await deliverNotification({
+      to: { email: toEmail }, subject: "Your AgriConnect login code",
+      body: `Your one-time login code is ${code}. Valid for ${ttlMs / 60_000} minutes. If you did not request this, ignore it.`,
     });
-    return res.ok;
+    return result.channels.includes("email");
   } catch {
     return false;
   }
@@ -60,7 +34,7 @@ async function sendOtpViaSendGrid(toEmail: string, code: string, ttlMs: number):
 export function registerOtpRoutes(app: Express): void {
   app.post("/api/auth/otp/send", async (req, res) => {
     try {
-      const { phone, email: reqEmail } = sendOtpSchema.parse(req.body);
+      const { phone } = sendOtpSchema.parse(req.body);
 
       const allowed = await checkSendRateLimit(phone);
       if (!allowed) {
@@ -72,7 +46,8 @@ export function registerOtpRoutes(app: Express): void {
 
       const { code, ttlMs } = await generateOtp(phone);
       const hasSms = isSmsConfigured();
-      const hasSendGrid = !!process.env.SENDGRID_API_KEY;
+      const emailConnection = await inspectEmailConnection();
+      const hasSendGrid = emailConnection.configured && emailConnection.verifiedSender;
       let delivered = false;
       let deliveryAttempted = false;
 
@@ -85,30 +60,25 @@ export function registerOtpRoutes(app: Express): void {
 
       if (!delivered) {
         const existingUser = await authStorage.getUserByPhone(phone);
-        const targetEmail = reqEmail || existingUser?.email || undefined;
+        // A caller cannot redirect an existing account's login code to an arbitrary address.
+        const targetEmail = existingUser?.emailVerifiedAt ? existingUser.email ?? undefined : undefined;
         if (targetEmail && hasSendGrid) {
           deliveryAttempted = true;
           delivered = await sendOtpViaSendGrid(targetEmail, code, ttlMs);
         }
       }
 
-      const isProduction = process.env.NODE_ENV === "production";
-
       if (!delivered) {
-        if (isProduction) {
-          return res.status(500).json({
-            message: deliveryAttempted
-              ? "Failed to send OTP. Please try again."
-              : "Failed to send OTP. No delivery channel configured.",
-          });
-        }
-        console.log(`[otp:dev] Code for ${phone}: ${code}`);
+        return res.status(503).json({
+          message: deliveryAttempted
+            ? "Login-code delivery failed. Please use Replit sign-in or try again later."
+            : "Login-code delivery is not configured. Please use Replit sign-in.",
+        });
       }
 
       res.json({
-        message: delivered ? "OTP sent" : "OTP sent (dev mode)",
+        message: "OTP accepted by delivery provider",
         ttlMs,
-        ...(isProduction || delivered ? {} : { devCode: code }),
       });
     } catch (error) {
       if (error instanceof ZodError) {

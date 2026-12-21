@@ -226,6 +226,11 @@ app.use(
 );
 
 app.use(
+  "/api/ai/image-assist",
+  express.json({ limit: "1400kb" }),
+);
+
+app.use(
   express.json({
     verify: (req, _res, buf) => {
       req.rawBody = buf;

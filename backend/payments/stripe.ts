@@ -1,4 +1,5 @@
 import Stripe from "stripe";
+import { connectorStripeTestMode, stripeConnectorFetch } from "./stripe-connection";
 
 let cached: Stripe | null = null;
 
@@ -11,7 +12,7 @@ export function getConfiguredStripeSecretKey(): string | undefined {
 }
 
 export function hasStripeTestSecretKey(): boolean {
-  return getConfiguredStripeSecretKey()?.startsWith("sk_test_") ?? false;
+  return getConfiguredStripeSecretKey()?.startsWith("sk_test_") ?? connectorStripeTestMode();
 }
 
 export function getConfiguredStripeWebhookSecret(): string | undefined {
@@ -26,12 +27,13 @@ export function hasStripeWebhookSecret(): boolean {
 export function getStripe(): Stripe {
   if (cached) return cached;
   const key = getConfiguredStripeSecretKey();
-  if (!key) {
-    throw new Error(
-      "STRIPE_SECRET_KEY or STRIPE_PRIVATE_KEY is not set in environment",
-    );
-  }
-  cached = new Stripe(key);
+  // The transport replaces SDK authorization with the connected account's auth.
+  // This SDK-only marker is not a provider credential and never leaves this process.
+  cached = key ? new Stripe(key) : new Stripe("replit-managed", {
+    httpClient: Stripe.createFetchHttpClient(stripeConnectorFetch),
+    maxNetworkRetries: 0,
+    timeout: 15_000,
+  });
   return cached;
 }
 

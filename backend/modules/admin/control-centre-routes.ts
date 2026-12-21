@@ -66,6 +66,7 @@ import {
   isAssignedOrganisationRegion,
 } from "../../organisations/organisation-control-centre-repository";
 import { authStorage } from "../../auth/storage";
+import { getServiceReadiness } from "../../integrations/readiness";
 import { storage } from "../../storage";
 import {
   inviteOrganisationMember,
@@ -187,6 +188,11 @@ function sendError(error: unknown, res: Response) {
 }
 
 export function registerOrganisationControlCentreRoutes(app: Express) {
+  app.get("/api/admin/services", isAuthenticated, requireAdminPermission("dashboard.view"), requirePlatformSuperAdmin, async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try { return res.json(await getServiceReadiness()); }
+    catch { return res.status(503).json({ error: "Service readiness is temporarily unavailable" }); }
+  });
   app.get("/api/organisation/control-centre/access", isAuthenticated, async (req, res) => {
     try {
       const organisations = await listUserOrganisationAccess(req.session.userId!);

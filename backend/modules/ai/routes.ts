@@ -4,6 +4,10 @@ import { isAuthenticated } from "../../auth";
 import { createAIService, normalizeLang } from "../../ai";
 import { generateGeminiContent, isGeminiAvailable } from "../../ai/gemini";
 import { storage } from "../../storage";
+import { registerAIWorkflowRoutes } from "../../ai/workflow-routes";
+import { aiProviderConfigured, AI_TEXT_MODEL } from "../../ai/provider";
+import { z } from "zod";
+import { finishWorkflowRun, reserveWorkflowRun } from "../../integrations/activity-store";
 
 interface AIRouteDeps {
   aiRateLimit(limit: number, windowMs: number): (req: Request, res: Response, next: NextFunction) => void;
@@ -16,10 +20,28 @@ const openai = openAiApiKey
   ? new OpenAI({
       apiKey: openAiApiKey,
       baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+      timeout: 20_000,
+      maxRetries: 0,
     })
   : undefined;
 
 const ai = createAIService(openai);
+
+const boundedInputSchemas = {
+  "/api/ai/translate": z.object({
+    text: z.string().trim().min(1).max(2000),
+    targetLanguage: z.string().min(2).max(20).optional(),
+    context: z.string().max(500).optional(),
+  }),
+  "/api/ai/voice": z.object({
+    transcript: z.string().trim().min(1).max(500), language: z.string().max(20).optional(),
+    context: z.string().max(1000).optional(),
+    conversationHistory: z.array(z.object({ role: z.enum(["user", "assistant"]), text: z.string().max(500) })).max(8).optional(),
+  }),
+  "/api/ai/search": z.object({
+    query: z.string().trim().min(1).max(200), language: z.string().max(20).optional(),
+  }),
+};
 
 const SEARCH_SYNONYMS: Record<string, string[]> = {
   veggie: ["vegetable", "vegetables"],
@@ -80,93 +102,28 @@ function localVoiceFallback(transcript: string, language: string) {
 
 export function registerAIRoutes(app: Express, deps: AIRouteDeps): void {
   const { aiRateLimit } = deps;
-  // AI Chat Assistant — auth-gated and rate-limited to bound OpenAI cost
-  app.post("/api/chat", isAuthenticated, aiRateLimit(20, 60_000), async (req, res) => {
+  registerAIWorkflowRoutes(app, aiRateLimit(20, 60_000));
+  const usageGuard = async (req: Request, res: Response, next: NextFunction) => {
+    const schema = boundedInputSchemas[req.path as keyof typeof boundedInputSchemas];
+    if (!schema?.safeParse(req.body).success) return res.status(400).json({ error: "Invalid AI request" });
     try {
-      const { message, conversationHistory = [] } = req.body;
-
-      if (!message || typeof message !== "string") {
-        return res.status(400).json({ error: "Message is required" });
-      }
-      if (message.length > 1000) {
-        return res.status(400).json({ error: "Message too long (max 1000 characters)" });
-      }
-      if (!openai) {
-        return res.json({
-          available: false,
-          reply:
-            "The AI assistant is not configured yet. Marketplace browsing, seller tools, and the Farmers Help knowledge guides remain available.",
-        });
-      }
-
-      const products = await storage.getProducts({});
-      const categories = await storage.getCategories();
-      
-      const productSummary = products.slice(0, 20).map(p => 
-        `${p.name}: £${p.price}/${p.unit} from ${p.farmerName} (${p.farmerLocation})`
-      ).join("\n");
-
-      const categorySummary = categories.map(c => 
-        `${c.name}: ${c.subcategories.map(s => s.name).join(", ")}`
-      ).join("\n");
-
-      const systemPrompt = `You are AgriConnect Assistant, a helpful AI for the AgriConnect agricultural marketplace platform.
-
-AgriConnect connects farmers directly with buyers in the UK. Here's what you know:
-
-PLATFORM FEATURES:
-- Direct farmer-to-buyer marketplace
-- 200+ product categories (vegetables, fruits, grains, dairy, etc.)
-- Real-time map showing farmer locations
-- Photo-sell feature for farmers to list products instantly
-- Voice command support
-- Government farming schemes information
-- Multi-currency support (default: GBP £)
-
-CURRENT PRODUCTS (sample):
-${productSummary}
-
-CATEGORIES:
-${categorySummary}
-
-GUIDELINES:
-- Be friendly, helpful, and conversational
-- Provide specific product recommendations when asked
-- Help farmers understand how to list products
-- Explain platform features clearly
-- Suggest seasonal produce and farming tips
-- Keep responses concise but informative
-- Use £ (GBP) for prices as this is a UK platform`;
-
-      const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-        { role: "system", content: systemPrompt },
-        ...conversationHistory.map((msg: { role: string; content: string }) => ({
-          role: msg.role as "user" | "assistant",
-          content: msg.content,
-        })),
-        { role: "user", content: message },
-      ];
-
-      const completion = await openai.chat.completions.create({
-        model: "gpt-4o-mini",
-        messages,
-        max_tokens: 500,
-        temperature: 0.7,
+      const id = await reserveWorkflowRun(req.session.userId!, req.path.split("/").pop()!);
+      if (!id) return res.status(429).json({ error: "Daily AI limit reached" });
+      res.once("finish", () => {
+        void finishWorkflowRun(id, res.statusCode >= 400 ? "failed" : aiProviderConfigured() ? "completed" : "unavailable")
+          .catch(() => undefined);
       });
-
-      const reply = completion.choices[0]?.message?.content || "I'm sorry, I couldn't generate a response.";
-      
-      res.json({ reply, available: true });
-    } catch (error) {
-      console.error("AI Chat error:", error);
-      res.status(500).json({ error: "Failed to process chat message" });
-    }
-  });
+      next();
+    } catch { res.status(503).json({ error: "AI usage accounting is unavailable" }); }
+  };
 
   // D.3 / D.7 Real-time translation endpoint
-  app.post("/api/ai/translate", aiRateLimit(120, 60_000), async (req, res) => {
+  app.post("/api/ai/translate", isAuthenticated, aiRateLimit(30, 60_000), usageGuard, async (req, res) => {
     try {
-      const { text, targetLanguage = "en", context = "agricultural marketplace" } = req.body;
+      const { text, targetLanguage = "en", context = "agricultural marketplace" } = z.object({
+        text: z.string().min(1).max(2000), targetLanguage: z.string().max(20).default("en"),
+        context: z.string().max(500).default("agricultural marketplace"),
+      }).parse(req.body);
 
       if (!text || typeof text !== "string") return res.status(400).json({ error: "Text is required" });
       if (text.length > 2000) return res.status(400).json({ error: "Text too long (max 2000 characters)" });
@@ -190,9 +147,15 @@ GUIDELINES:
   });
 
   // AI Voice Command — interprets voice transcript, supports multi-turn conversation
-  app.post("/api/ai/voice", aiRateLimit(15, 60_000), async (req, res) => {
+  app.post("/api/ai/voice", isAuthenticated, aiRateLimit(15, 60_000), usageGuard, async (req, res) => {
     try {
-      const { transcript, language = "en", context = "", conversationHistory = [] } = req.body;
+      const parsedInput = z.object({
+        transcript: z.string().trim().min(1).max(500), language: z.string().max(20).default("en"),
+        context: z.string().max(1000).default(""),
+        conversationHistory: z.array(z.object({ role: z.enum(["user", "assistant"]), text: z.string().max(500) })).max(8).default([]),
+      }).safeParse(req.body);
+      if (!parsedInput.success) return res.status(400).json({ error: "Invalid voice request" });
+      const { transcript, language, context, conversationHistory } = parsedInput.data;
 
       if (!transcript || typeof transcript !== "string") {
         return res.status(400).json({ error: "Transcript is required" });
@@ -221,7 +184,7 @@ GUIDELINES:
   });
 
   // AI-Powered Search — expands query with synonyms, handles typos, returns enhanced results
-  app.post("/api/ai/search", aiRateLimit(30, 60_000), async (req, res) => {
+  app.post("/api/ai/search", isAuthenticated, aiRateLimit(30, 60_000), usageGuard, async (req, res) => {
     try {
       const { query, language = "en" } = req.body;
 
@@ -274,10 +237,9 @@ Respond only with valid JSON, no markdown.`;
           });
         } else if (openai) {
           const completion = await openai.chat.completions.create({
-            model: "gpt-4o-mini",
+            model: AI_TEXT_MODEL,
             messages: [{ role: "user", content: systemPrompt }],
-            max_tokens: 150,
-            temperature: 0.2,
+            max_completion_tokens: 1200,
             response_format: { type: "json_object" },
           });
           raw = completion.choices[0]?.message?.content || "{}";

@@ -3,6 +3,7 @@ import { paymentOperationsRepository } from "../repositories/payment-operations-
 import { providerRegistry } from "./provider-registry";
 import type { ProviderName, VerifiedProviderCapabilities } from "./types";
 import { hasStripeTestSecretKey, hasStripeWebhookSecret } from "./stripe";
+import { inspectStripeConnection } from "./stripe-connection";
 import { hasRazorpayTestCredentials, hasRazorpayWebhookSecret } from "./razorpay";
 import { hasPayPalSandboxCredentials } from "./paypal";
 import { marketplaceSellerVerified } from "../seller-verification/capabilities";
@@ -24,6 +25,7 @@ export class EligibilityService {
     allocationCount: number,
     options: { allowUiPreview?: boolean; buyerCountry?: string; paymentMethod?: string } = {},
   ): Promise<PaymentEligibility> {
+    if (provider === "stripe" && !hasStripeTestSecretKey()) await inspectStripeConnection();
     const reasons: string[] = [];
     const mvpMode = paymentRuntimeConfig.mvpModeEnabled;
     if (provider !== "mock" && sellerIds.length) {

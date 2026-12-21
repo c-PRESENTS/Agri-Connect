@@ -1,5 +1,7 @@
 import type OpenAI from "openai";
 import { generateGeminiContent, isGeminiAvailable } from "./gemini";
+import { AI_TEXT_MODEL } from "./provider";
+import { voiceResponse } from "./workflow-contract";
 
 // Language helpers shared across AI tasks
 const SUPPORTED_LANGS = ["en", "hi", "pa", "ta", "cy", "pl"];
@@ -63,13 +65,12 @@ export function createAIService(openai?: OpenAI) {
       // OpenAI secondary provider
       try {
         const completion = await openai.chat.completions.create({
-          model: "gpt-4o-mini",
+          model: AI_TEXT_MODEL,
           messages: [{
             role: "user",
             content: `Translate the following text to ${langName}. Return only the translated text, no explanations.\nContext: ${context}\nText: ${text}`,
           }],
-          max_tokens: 300,
-          temperature: 0.2,
+          max_completion_tokens: 1200,
         });
 
         const translated = completion.choices[0]?.message?.content?.trim();
@@ -99,7 +100,7 @@ export function createAIService(openai?: OpenAI) {
             maxOutputTokens: 180,
             responseMimeType: "application/json",
           });
-          return JSON.parse(content) as Record<string, unknown>;
+          return voiceResponse.parse(JSON.parse(content));
         } catch (error) {
           console.warn("[ai] Gemini voice interpretation failed; falling back to OpenAI", error);
         }
@@ -115,15 +116,14 @@ export function createAIService(openai?: OpenAI) {
       const systemPrompt = buildVoicePrompt(transcript, language, context);
 
       const completion = await openai.chat.completions.create({
-        model: "gpt-4o-mini",
+        model: AI_TEXT_MODEL,
         messages: [{ role: "user", content: systemPrompt }],
-        max_tokens: 150,
-        temperature: 0.3,
+        max_completion_tokens: 1200,
         response_format: { type: "json_object" },
       });
 
       const content = completion.choices[0]?.message?.content || "{}";
-      return JSON.parse(content) as Record<string, unknown>;
+      return voiceResponse.parse(JSON.parse(content));
     },
   };
 }
