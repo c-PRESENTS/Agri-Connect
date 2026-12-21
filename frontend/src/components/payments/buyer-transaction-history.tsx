@@ -113,6 +113,7 @@ export function BuyerTransactionHistory() {
                               Refunded{" "}
                               {format(Number(transaction.refunded_minor) / 100, {
                                 sourceCurrency: transaction.currency,
+                                conversionMode: "source",
                                 includeCode: true,
                               })}
                             </span>
@@ -131,6 +132,7 @@ export function BuyerTransactionHistory() {
                         {format(Number(transaction.amount_minor) / 100, {
                           sourceCurrency: transaction.currency,
                           includeCode: true,
+                          conversionMode: "source",
                         })}
                       </span>
                       <Badge

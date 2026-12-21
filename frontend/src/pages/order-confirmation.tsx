@@ -147,7 +147,7 @@ export default function OrderConfirmationPage() {
         {isCashOrder && (
           <Card className="mb-6 border-2 border-amber-300 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/40 rounded-3xl p-2 shadow-sm">
             <CardContent className="p-6">
-              <h2 className="text-lg sm:text-xl font-black text-amber-950 dark:text-amber-200">Payment due at handover · {format(order.total, { includeCode: true })}</h2>
+              <h2 className="text-lg sm:text-xl font-black text-amber-950 dark:text-amber-200">Payment due at handover · {format(order.total, { sourceCurrency: order.currency ?? "GBP", includeCode: true, conversionMode: "source" })}</h2>
               <p className="mt-2 text-sm sm:text-base font-bold text-amber-900 dark:text-amber-300 leading-relaxed">
                 Cash orders are not protected by Stripe and do not support automatic online refunds.
               </p>
@@ -225,26 +225,27 @@ export default function OrderConfirmationPage() {
                       <p className="font-black text-base sm:text-lg text-foreground truncate">{item.productName}</p>
                       <p className="text-xs sm:text-sm font-bold text-muted-foreground mt-0.5">{item.farmerName} · Qty: {item.quantity}</p>
                     </div>
-                    <span className="font-black text-base sm:text-lg text-foreground">{format(item.price * item.quantity, { includeCode: true })}</span>
+                    <span className="font-black text-base sm:text-lg text-foreground">{format(item.price * item.quantity, { sourceCurrency: order.currency ?? "GBP", includeCode: true, conversionMode: "source" })}</span>
+                    {item.originalCurrency && item.originalCurrency !== order.currency && <span className="block text-xs text-muted-foreground">Listed: {format((item.originalPrice ?? item.price) * item.quantity, { sourceCurrency: item.originalCurrency, includeCode: true, conversionMode: "source" })}</span>}
                   </div>
                 ))}
               </div>
               <Separator className="my-6 h-0.5" />
               <div className="space-y-3 text-base">
                 <div className="flex justify-between items-center text-muted-foreground font-bold">
-                  <span>{t("cart.subtotal")}</span><span className="font-black text-foreground">{order.subtotal == null ? "—" : format(order.subtotal, { includeCode: true })}</span>
+                  <span>{t("cart.subtotal")}</span><span className="font-black text-foreground">{order.subtotal == null ? "—" : format(order.subtotal, { sourceCurrency: order.currency ?? "GBP", includeCode: true, conversionMode: "source" })}</span>
                 </div>
                 <div className="flex justify-between items-center text-muted-foreground font-bold">
                   <span>{t("cart.delivery")}</span>
-                  <span className="font-black">{deliveryCharge === 0 ? <span className="text-green-600">{t("cart.free_delivery")}</span> : format(deliveryCharge, { includeCode: true })}</span>
+                  <span className="font-black">{deliveryCharge === 0 ? <span className="text-green-600">{t("cart.free_delivery")}</span> : format(deliveryCharge, { sourceCurrency: order.currency ?? "GBP", includeCode: true, conversionMode: "source" })}</span>
                 </div>
                 <div className="flex justify-between items-center text-muted-foreground font-bold">
                   <span>Taxes</span>
-                  <span className="font-bold text-xs">{order.tax > 0 ? format(order.tax, { includeCode: true }) : "Included where applicable"}</span>
+                  <span className="font-bold text-xs">{order.tax > 0 ? format(order.tax, { sourceCurrency: order.currency ?? "GBP", includeCode: true, conversionMode: "source" }) : "Included where applicable"}</span>
                 </div>
                 <Separator className="my-2 h-0.5" />
                 <div className="flex justify-between items-center font-black text-lg sm:text-xl uppercase">
-                  <span>{t("cart.total")}</span><span className="text-2xl sm:text-3xl text-primary">{format(order.total, { includeCode: true })}</span>
+                  <span>{t("cart.total")}</span><span className="text-2xl sm:text-3xl text-primary">{format(order.total, { sourceCurrency: order.currency ?? "GBP", includeCode: true, conversionMode: "source" })}</span>
                 </div>
               </div>
             </CardContent>

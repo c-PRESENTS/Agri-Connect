@@ -38,6 +38,7 @@ interface ExchangeRateResponse {
 interface MoneyFormatOptions {
   sourceCurrency?: string;
   includeCode?: boolean;
+  conversionMode?: "estimate" | "source";
 }
 
 interface CurrencyContextValue {
@@ -150,8 +151,8 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
     (amount: number, options: MoneyFormatOptions = {}) => {
       const sourceCurrency = (options.sourceCurrency ?? BASE_CURRENCY).toUpperCase();
       const hasFreshRates = Boolean(exchangeRates && !exchangeRates.stale && !exchangeRates.unavailable);
-      const displayCurrency = hasFreshRates
-        ? resolveDisplayCurrency(requestedCurrency, sourceCurrency, rates)
+      const displayCurrency = options.conversionMode !== "source"
+        ? resolveDisplayCurrency(requestedCurrency, sourceCurrency, rates, hasFreshRates)
         : sourceCurrency;
       const hasTargetRate = displayCurrency === requestedCurrency;
       const converted = displayCurrency !== sourceCurrency;

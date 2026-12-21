@@ -27,6 +27,7 @@ import {
   type PaymentClientError,
 } from "@/lib/payment-client";
 import { useCurrency } from "@/contexts/currency-context";
+import { formatCurrencyMinorAmount } from "@/lib/currency";
 import { queryClient } from "@/lib/queryClient";
 import { CheckoutProgress } from "@/components/checkout-progress";
 import { SafeProductImage } from "@/components/safe-product-image";
@@ -114,7 +115,7 @@ export default function CheckoutPaymentPage() {
   const { quoteId } = useParams<{ quoteId: string }>();
   const [, navigate] = useLocation();
   const { toast } = useToast();
-  const { currency, format } = useCurrency();
+  const { currency, format, ratesStale, ratesUnavailable } = useCurrency();
   const [selectedMethod, setSelectedMethod] = useState<FunctionalMethod | "">("");
   const [captchaToken, setCaptchaToken] = useState("");
   const [captchaResetKey, setCaptchaResetKey] = useState(0);
@@ -278,10 +279,7 @@ export default function CheckoutPaymentPage() {
 
   const quote = quoteQuery.data;
   const money = (amountMinor: string) =>
-    format(Number(amountMinor) / 100, {
-      sourceCurrency: quote.currency,
-      includeCode: true,
-    });
+    formatCurrencyMinorAmount(amountMinor, quote.currency);
   const cashSelected = selectedMethod === "cash";
   const selectedOnlineMethod =
     selectedMethod && selectedMethod !== "cash" ? selectedMethod : undefined;
@@ -483,9 +481,16 @@ export default function CheckoutPaymentPage() {
                           Qty {item.quantity} · {item.farmerName}
                         </p>
                       </div>
-                      <span className="text-sm font-black text-foreground">
-                        {format(item.unitPrice * item.quantity, { includeCode: true })}
-                      </span>
+                       <div className="text-right">
+                         <span className="block text-sm font-black text-foreground">
+                           {money(item.settlementLineTotalMinor ?? String(Math.round(item.unitPrice * item.quantity * 100)))}
+                         </span>
+                         {item.currency && item.currency !== quote.currency && (
+                           <span className="block text-xs text-muted-foreground">
+                             Listed: {format(item.unitPrice * item.quantity, { sourceCurrency: item.currency, includeCode: true, conversionMode: "source" })}
+                           </span>
+                         )}
+                       </div>
                     </div>
                     );
                   })}
@@ -516,19 +521,26 @@ export default function CheckoutPaymentPage() {
                     <span className="font-black text-2xl text-primary">{money(quote.totalMinor)}</span>
                   </div>
                 </div>
-                {currency !== quote.currency && (
+                {currency !== quote.currency && !ratesStale && !ratesUnavailable && (
                   <div className="mt-4 rounded-xl border-2 border-amber-300/80 bg-amber-50 p-4 text-xs sm:text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
-                    <p className="font-black text-sm sm:text-base">Estimated {money(quote.totalMinor)}</p>
-                    <p className="mt-1 font-bold">
-                      You will be charged{" "}
-                      {new Intl.NumberFormat(undefined, {
-                        style: "currency",
-                        currency: quote.currency,
-                        currencyDisplay: "code",
-                      }).format(Number(quote.totalMinor) / 100)}.
-                    </p>
+                    <p className="font-black text-sm sm:text-base">Estimated local display: {format(Number(quote.totalMinor) / 100, { sourceCurrency: quote.currency, includeCode: true })}</p>
                   </div>
                 )}
+                <div className="mt-4 rounded-xl border bg-muted/40 p-4 text-sm">
+                  <p className="font-black">Settlement currency: {quote.currency}</p>
+                  <p className="mt-1 text-muted-foreground">
+                    {cashSelected
+                      ? `Cash will be collected in ${quote.currency} for the exact total shown above.`
+                      : selectedOnlineMethod
+                        ? `Your selected payment method will be asked to charge the exact total shown above in ${quote.currency}. It will not switch currencies during confirmation.`
+                        : `Choose a payment method; the exact amount to charge will remain in ${quote.currency}.`}
+                  </p>
+                  {quote.pricingSnapshot && quote.pricingSnapshot.rateSource !== "identity" && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Conversion rate source: {quote.pricingSnapshot.rateSource}, updated {quote.pricingSnapshot.providerUpdatedAt ? new Date(quote.pricingSnapshot.providerUpdatedAt).toLocaleString() : "at quote time"}.
+                    </p>
+                  )}
+                </div>
                 <div className="mt-4 flex gap-3 rounded-xl bg-muted/60 p-4 text-xs sm:text-sm font-bold text-foreground/80 border">
                   <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-green-600" />
                   Online orders are confirmed only after server verification.

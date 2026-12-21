@@ -12,9 +12,18 @@ import { regionalMarketplaceRepository } from "../../repositories/regional-marke
 import { haversineKm } from "../../shipping/quote-engine";
 import { ProductModerationError, submitSellerProduct } from "../../organisations/admin-product-service";
 import { sellerCapabilities } from "../../seller-verification/capabilities";
+import { getExchangeRateSnapshot } from "../../currency/exchange-rate-service";
 
 function getUserId(req: Request): string | undefined {
   return req.session?.userId;
+}
+
+async function listingCurrencyAvailability(currency: string): Promise<boolean> {
+  const code = currency.toUpperCase();
+  if (!/^[A-Z]{3}$/.test(code)) return false;
+  if (code === "GBP") return true;
+  const snapshot = await getExchangeRateSnapshot();
+  return Number.isFinite(snapshot.rates[code]) && snapshot.rates[code] > 0;
 }
 
 function handleZod(err: unknown, res: Response): boolean {
@@ -219,6 +228,13 @@ export function registerCatalogRoutes(app: Express): void {
     try {
       const userId = getUserId(req)!;
       const productData = insertProductSchema.parse(req.body);
+      const listingCurrency = productData.currency ?? "GBP";
+      if (!(await listingCurrencyAvailability(listingCurrency))) {
+        return res.status(422).json({
+          error: `Listing currency ${listingCurrency} is not supported by the current exchange-rate provider.`,
+          code: "unsupported_listing_currency",
+        });
+      }
       const { opportunityId, ...persistedProductData } = productData;
       const category = await storage.getCategory(productData.categoryId);
       if (!category) return res.status(400).json({ error: "Please select a valid category." });
@@ -270,6 +286,12 @@ export function registerCatalogRoutes(app: Express): void {
         return res.status(409).json({ error: "Only draft or changes-requested listings can be edited.", code: "PRODUCT_EDIT_STATE_INVALID" });
       }
       const parsedUpdates = insertProductSchema.partial().parse(req.body);
+      if (parsedUpdates.currency && !(await listingCurrencyAvailability(parsedUpdates.currency))) {
+        return res.status(422).json({
+          error: `Listing currency ${parsedUpdates.currency} is not supported by the current exchange-rate provider.`,
+          code: "unsupported_listing_currency",
+        });
+      }
       const { opportunityId: _ignoredOpportunityId, ...updates } = parsedUpdates;
       if (updates.categoryId !== undefined || updates.subcategoryId !== undefined) {
         const categoryId = updates.categoryId ?? existing.categoryId;

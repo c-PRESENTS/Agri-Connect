@@ -1545,6 +1545,7 @@ export class MemStorage implements IStorage {
     const product: Product = {
       id,
       ...insertProduct,
+      currency: insertProduct.currency ?? "GBP",
       farmerId,
       farmerName: farmerDisplayName,
       farmerAvatar: farmer.avatar || farmer.profileImageUrl || "",
@@ -2573,6 +2574,7 @@ class PersistentCommerceStorage extends MemStorage {
     const product: Product = {
       id: randomUUID(),
       ...insertProduct,
+      currency: insertProduct.currency ?? "GBP",
       farmerId,
       farmerName:
         farmer.name ||

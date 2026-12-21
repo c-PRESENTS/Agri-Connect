@@ -324,6 +324,17 @@ export interface Order {
   buyerName?: string;
   buyerEmail?: string;
   items: OrderItem[];
+  /** Actual currency charged or collected for this order. */
+  currency?: string;
+  pricingSnapshot?: {
+    settlementCurrency: string;
+    rateBaseCurrency: string;
+    rateSource: string;
+    providerUpdatedAt?: string;
+    fetchedAt: string;
+    stale: boolean;
+    settlementMinorDigits?: number;
+  };
   status: OrderStatus;
   statusHistory: OrderStatusHistory[];
   total: number;
@@ -370,6 +381,14 @@ export interface OrderItem {
   productImage?: string;
   quantity: number;
   price: number;
+  originalPrice?: number;
+  originalCurrency?: string;
+  settlementLineTotalMinor?: string;
+  appliedRate?: number;
+  rateSource?: string;
+  rateTimestamp?: string;
+  originalMinorDigits?: number;
+  settlementMinorDigits?: number;
   farmerId: string;
   farmerName: string;
 }

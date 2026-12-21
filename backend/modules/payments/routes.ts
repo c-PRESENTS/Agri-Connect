@@ -22,8 +22,8 @@ import { getExchangeRateSnapshot } from "../../currency/exchange-rate-service";
 import {
   convertCurrencyMinor,
   currencyMinorDigits,
-  currencyRate,
   createMoneySnapshot,
+  hasFreshRatesFor,
   toCurrencyMinor,
 } from "../../currency/money-conversion";
 import {
@@ -170,6 +170,8 @@ type QuoteData = {
     appliedRate?: number;
     rateSource?: string;
     rateTimestamp?: string;
+    originalMinorDigits?: number;
+    settlementMinorDigits?: number;
     farmerId: string;
     farmerName: string;
   }>;
@@ -180,6 +182,7 @@ type QuoteData = {
     providerUpdatedAt?: string;
     fetchedAt: string;
     stale: boolean;
+    settlementMinorDigits?: number;
   };
 };
 
@@ -200,8 +203,9 @@ function orderItemsFromQuote(
     const snapshot = snapshotByProduct.get(item.productId);
     const originalCurrency = (snapshot?.currency ?? item.product.currency ?? "GBP").toUpperCase();
     const originalPrice = snapshot?.unitPrice ?? item.unitPrice ?? item.product.price;
+    const settlementCurrency = data.pricingSnapshot?.settlementCurrency ?? originalCurrency;
     const settlementPrice = snapshot?.settlementUnitPriceMinor
-      ? Number(snapshot.settlementUnitPriceMinor) / 100
+      ? Number(snapshot.settlementUnitPriceMinor) / 10 ** currencyMinorDigits(settlementCurrency)
       : originalPrice;
     return {
       productId: item.productId,
@@ -215,6 +219,8 @@ function orderItemsFromQuote(
       appliedRate: snapshot?.appliedRate,
       rateSource: snapshot?.rateSource,
       rateTimestamp: snapshot?.rateTimestamp,
+      originalMinorDigits: snapshot ? currencyMinorDigits(originalCurrency) : undefined,
+      settlementMinorDigits: snapshot ? currencyMinorDigits(settlementCurrency) : undefined,
       farmerId: item.product.farmerId,
       farmerName: item.product.farmerName,
     };
@@ -437,7 +443,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
         currency !== "GBP" || sourceCurrencies.some((sourceCurrency) => sourceCurrency !== "GBP");
       if (
         needsVerifiedRates &&
-        (rateSnapshot.stale || rateSnapshot.unavailable || !rateSnapshot.rates[currency])
+        !hasFreshRatesFor(rateSnapshot, [...sourceCurrencies, currency, "GBP"])
       ) {
         return res.status(503).json({
           error: "Fresh provider-backed exchange rates are unavailable for this checkout. Try again when rates refresh.",
@@ -469,7 +475,9 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
             rateSnapshot.provider,
             rateSnapshot.providerUpdatedAt,
           );
-          convertedSubtotalMinor += BigInt(lineSnapshot.settlementAmountMinor);
+          const settlementLineTotalMinor =
+            BigInt(unitSnapshot.settlementAmountMinor) * BigInt(item.quantity);
+          convertedSubtotalMinor += settlementLineTotalMinor;
           quotedItems.push({
             productId: item.productId,
             name: item.product.name,
@@ -480,10 +488,12 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
             originalUnitPriceMinor: originalUnitPriceMinor.toString(),
             originalLineTotalMinor: originalLineTotalMinor.toString(),
             settlementUnitPriceMinor: unitSnapshot.settlementAmountMinor,
-            settlementLineTotalMinor: lineSnapshot.settlementAmountMinor,
+            settlementLineTotalMinor: settlementLineTotalMinor.toString(),
             appliedRate: lineSnapshot.appliedRate,
             rateSource: lineSnapshot.rateSource,
             rateTimestamp: lineSnapshot.rateTimestamp,
+            originalMinorDigits: lineSnapshot.originalMinorDigits,
+            settlementMinorDigits: lineSnapshot.settlementMinorDigits,
             farmerId: item.product.farmerId,
             farmerName: item.product.farmerName,
           });
@@ -546,7 +556,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
         shippingMinor =
           input.deliveryMethod === "express"
             ? BigInt(599)
-              : input.deliveryMethod === "pickup" || Number(convertCurrencyMinor(convertedSubtotalMinor, currency, "GBP", rateTable)) / 100 >= 30
+              : input.deliveryMethod === "pickup" || Number(convertCurrencyMinor(convertedSubtotalMinor, currency, "GBP", rateTable)) / 10 ** currencyMinorDigits("GBP") >= 30
               ? BigInt(0)
               : BigInt(499);
       }
@@ -567,8 +577,9 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
       );
       const pricingSnapshot = {
         settlementCurrency: currency,
+        settlementMinorDigits: currencyMinorDigits(currency),
         rateBaseCurrency: rateSnapshot.baseCurrency,
-        rateSource: rateSnapshot.provider,
+        rateSource: needsVerifiedRates ? rateSnapshot.provider : "identity",
         providerUpdatedAt: rateSnapshot.providerUpdatedAt,
         fetchedAt: rateSnapshot.fetchedAt,
         stale: rateSnapshot.stale,
@@ -727,15 +738,9 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
         buyerId: userId,
         buyerName: user?.name || user?.email || "Buyer",
         buyerEmail: user?.email ?? undefined,
-        items: selectedCart.map((item) => ({
-          productId: item.productId,
-          productName: item.product.name,
-          productImage: item.product.images?.[0],
-          quantity: item.quantity,
-          price: item.unitPrice ?? item.product.price,
-          farmerId: item.product.farmerId,
-          farmerName: item.product.farmerName,
-        })),
+        items: orderItemsFromQuote(selectedCart, data),
+        currency: quote.currency,
+        pricingSnapshot: data.pricingSnapshot,
         status: "order_placed",
         statusHistory: [{
           status: "order_placed",
@@ -845,15 +850,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
       if (!deliveryAddress) {
         return res.status(409).json({ error: "Checkout quote is incomplete", code: "quote_required" });
       }
-      const items: OrderItem[] = selectedCart.map((item) => ({
-        productId: item.productId,
-        productName: item.product.name,
-        productImage: item.product.images?.[0],
-        quantity: item.quantity,
-        price: item.unitPrice ?? item.product.price,
-        farmerId: item.product.farmerId,
-        farmerName: item.product.farmerName,
-      }));
+      const items = orderItemsFromQuote(selectedCart, quoteData);
       const order: Order = {
         id: randomUUID(),
         orderNumber: orderNumber(),
@@ -861,6 +858,8 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
         buyerName: user?.name || user?.email || "Buyer",
         buyerEmail: user?.email ?? undefined,
         items,
+        currency: quote.currency,
+        pricingSnapshot: quoteData.pricingSnapshot,
         status: "order_placed",
         statusHistory: [{ status: "order_placed", timestamp: now.toISOString(), note: "Awaiting verified payment" }],
         subtotal: Number(quote.subtotalMinor) / 100,
@@ -908,32 +907,29 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
       );
       const sellerSubtotals = sellerIds.map((sellerId) => ({
         sellerId,
-        subtotalMinor: BigInt(
-          Math.round(
-            selectedCart
-              .filter((item) => item.product.farmerId === sellerId)
-              .reduce(
-                (sum, item) =>
-                  sum + (item.unitPrice ?? item.product.price) * item.quantity,
-                0,
-              ) * 100,
-          ),
-        ),
+        subtotalMinor: (quoteData.items ?? [])
+          .filter((item) => selectedCart.some((cartItem) =>
+            cartItem.productId === item.productId && cartItem.product.farmerId === sellerId))
+          .reduce((sum, item) => sum + BigInt(item.settlementLineTotalMinor ?? "0"), BigInt(0)),
       }));
-      const subtotalTotal = sellerSubtotals.reduce(
-        (total, allocation) => total + allocation.subtotalMinor,
+      const allocationWeights = sellerSubtotals.map((allocation) =>
+        allocation.subtotalMinor > BigInt(0) ? allocation.subtotalMinor : BigInt(1),
+      );
+      const subtotalTotal = allocationWeights.reduce(
+        (total, weight) => total + weight,
         BigInt(0),
       );
       let allocatedTotal = BigInt(0);
       let allocatedFee = BigInt(0);
       const allocations = sellerSubtotals.map((allocation, index) => {
         const last = index === sellerSubtotals.length - 1;
+        const weight = allocationWeights[index];
         const amountMinor = last
           ? quote.totalMinor - allocatedTotal
-          : (quote.totalMinor * allocation.subtotalMinor) / subtotalTotal;
+          : (quote.totalMinor * weight) / subtotalTotal;
         const platformFeeMinor = last
           ? quote.platformFeeMinor - allocatedFee
-          : (quote.platformFeeMinor * allocation.subtotalMinor) / subtotalTotal;
+          : (quote.platformFeeMinor * weight) / subtotalTotal;
         allocatedTotal += amountMinor;
         allocatedFee += platformFeeMinor;
         return {

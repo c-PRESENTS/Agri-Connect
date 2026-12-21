@@ -15,12 +15,25 @@ export interface ConvertedMoneySnapshot {
   rateBaseCurrency: string;
   rateSource: string;
   rateTimestamp: string;
+  originalMinorDigits: number;
+  settlementMinorDigits: number;
+}
+
+export function hasFreshRatesFor(
+  snapshot: { rates: Record<string, number>; stale?: boolean; unavailable?: boolean },
+  currencies: string[],
+): boolean {
+  if (snapshot.stale || snapshot.unavailable) return false;
+  return currencies.every((currency) =>
+    currency.toUpperCase() === "GBP" ||
+    (Number.isFinite(snapshot.rates[currency.toUpperCase()]) && snapshot.rates[currency.toUpperCase()] > 0),
+  );
 }
 
 export function currencyMinorDigits(currency: string): number {
   if (!/^[A-Z]{3}$/.test(currency)) throw new Error(`Unsupported ISO 4217 currency: ${currency}`);
   try {
-    return new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits;
+    return new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 2;
   } catch {
     throw new Error(`Unsupported ISO 4217 currency: ${currency}`);
   }
@@ -28,7 +41,9 @@ export function currencyMinorDigits(currency: string): number {
 
 export function toCurrencyMinor(amount: number, currency: string): bigint {
   if (!Number.isFinite(amount) || amount < 0) throw new Error("Amount must be a non-negative finite number");
-  return BigInt(Math.round(amount * 10 ** currencyMinorDigits(currency)));
+  const minor = Math.round(amount * 10 ** currencyMinorDigits(currency));
+  if (!Number.isSafeInteger(minor)) throw new Error("Amount exceeds the supported currency precision range");
+  return BigInt(minor);
 }
 
 export function currencyRate(
@@ -61,7 +76,11 @@ export function convertCurrencyMinor(
   if (source === target) return amountMinor;
   const sourceScale = 10 ** currencyMinorDigits(source);
   const targetScale = 10 ** currencyMinorDigits(target);
-  return BigInt(Math.round(Number(amountMinor) / sourceScale * rate * targetScale));
+  const sourceMinor = Number(amountMinor);
+  if (!Number.isSafeInteger(sourceMinor)) throw new Error("Amount exceeds the supported conversion range");
+  const convertedMinor = Math.round(sourceMinor / sourceScale * rate * targetScale);
+  if (!Number.isSafeInteger(convertedMinor)) throw new Error("Converted amount exceeds the supported currency range");
+  return BigInt(convertedMinor);
 }
 
 export function createMoneySnapshot(
@@ -84,5 +103,7 @@ export function createMoneySnapshot(
     rateBaseCurrency: "GBP",
     rateSource: source === settlement ? "identity" : rateSource,
     rateTimestamp,
+    originalMinorDigits: currencyMinorDigits(source),
+    settlementMinorDigits: currencyMinorDigits(settlement),
   };
 }
