@@ -1620,9 +1620,6 @@ export class MemStorage implements IStorage {
     if (!product) {
       throw new Error("Product not found");
     }
-    if ((product.currency ?? "GBP") !== "GBP") {
-      throw new Error("The volunteer payment MVP currently supports GBP products only");
-    }
     if (product.stock <= 0) {
       throw new Error(`${product.name} is out of stock`);
     }
@@ -2639,9 +2636,6 @@ class PersistentCommerceStorage extends MemStorage {
     const product = await this.getProduct(productId);
     if (!product) throw new Error("Product not found");
     if ((product.publicationStatus ?? "published") !== "published") throw new Error("Product is not currently published");
-    if ((product.currency ?? "GBP") !== "GBP") {
-      throw new Error("The volunteer payment MVP currently supports GBP products only");
-    }
     const existing = (await this.getCart(userId)).find((item) => item.productId === productId);
     if ((existing?.quantity ?? 0) + quantity > product.stock) {
       throw new Error(`Only ${product.stock} ${product.unit} available for ${product.name}`);

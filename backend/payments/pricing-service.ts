@@ -11,6 +11,25 @@ export interface CheckoutPricing {
 }
 
 export class PricingService {
+  quoteFromMinorAmounts(
+    subtotalMinor: bigint,
+    currency: PaymentCurrency,
+    shippingMinor: bigint,
+    platformFeeBps: number,
+  ): CheckoutPricing {
+    // MVP catalog prices are tax-inclusive; do not add a blanket tax rate.
+    const taxMinor = BigInt(0);
+    const platformFeeMinor = (subtotalMinor * BigInt(platformFeeBps)) / BigInt(10000);
+    const money = (amountMinor: bigint): Money => ({ currency, amountMinor: amountMinor.toString() });
+    return {
+      subtotal: money(subtotalMinor),
+      tax: money(taxMinor),
+      shipping: money(shippingMinor),
+      platformFee: money(platformFeeMinor),
+      total: money(subtotalMinor + taxMinor + shippingMinor + platformFeeMinor),
+    };
+  }
+
   quote(
     items: CartItem[],
     currency: PaymentCurrency,
@@ -24,19 +43,7 @@ export class PricingService {
           BigInt(item.quantity),
       BigInt(0),
     );
-    // Lean MVP catalog prices are tax-inclusive. Do not add a blanket tax
-    // percentage across products with different tax treatment.
-    const taxMinor = BigInt(0);
-    const platformFeeMinor = (subtotalMinor * BigInt(platformFeeBps)) / BigInt(10000);
-    const totalMinor = subtotalMinor + taxMinor + shippingMinor + platformFeeMinor;
-    const money = (amountMinor: bigint): Money => ({ currency, amountMinor: amountMinor.toString() });
-    return {
-      subtotal: money(subtotalMinor),
-      tax: money(taxMinor),
-      shipping: money(shippingMinor),
-      platformFee: money(platformFeeMinor),
-      total: money(totalMinor),
-    };
+    return this.quoteFromMinorAmounts(subtotalMinor, currency, shippingMinor, platformFeeBps);
   }
 }
 

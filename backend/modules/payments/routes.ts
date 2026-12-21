@@ -20,6 +20,13 @@ import type { ShipServiceType } from "@shared/schema";
 import { queueOrderConfirmation } from "../../notifications";
 import { getExchangeRateSnapshot } from "../../currency/exchange-rate-service";
 import {
+  convertCurrencyMinor,
+  currencyMinorDigits,
+  currencyRate,
+  createMoneySnapshot,
+  toCurrencyMinor,
+} from "../../currency/money-conversion";
+import {
   calculateQuotesFromCoords,
   geocodePostcode,
   resolveCheckoutFulfillmentQuote,
@@ -125,6 +132,7 @@ const cartFingerprint = (cart: Awaited<ReturnType<typeof storage.getCart>>) =>
       item.productId,
       item.quantity,
       item.unitPrice ?? item.product.price,
+      item.product.currency ?? "GBP",
       item.product.stock,
     ]),
   );
@@ -154,9 +162,25 @@ type QuoteData = {
     image?: string;
     quantity: number;
     unitPrice: number;
+    currency?: string;
+    originalUnitPriceMinor?: string;
+    originalLineTotalMinor?: string;
+    settlementUnitPriceMinor?: string;
+    settlementLineTotalMinor?: string;
+    appliedRate?: number;
+    rateSource?: string;
+    rateTimestamp?: string;
     farmerId: string;
     farmerName: string;
   }>;
+  pricingSnapshot?: {
+    settlementCurrency: string;
+    rateBaseCurrency: string;
+    rateSource: string;
+    providerUpdatedAt?: string;
+    fetchedAt: string;
+    stale: boolean;
+  };
 };
 
 function selectQuotedCart(
@@ -165,6 +189,36 @@ function selectQuotedCart(
 ) {
   const sellerIds = new Set(data.sellerIds ?? []);
   return cart.filter((item) => sellerIds.has(item.product.farmerId));
+}
+
+function orderItemsFromQuote(
+  cart: Awaited<ReturnType<typeof storage.getCart>>,
+  data: QuoteData,
+): OrderItem[] {
+  const snapshotByProduct = new Map((data.items ?? []).map((item) => [item.productId, item]));
+  return cart.map((item) => {
+    const snapshot = snapshotByProduct.get(item.productId);
+    const originalCurrency = (snapshot?.currency ?? item.product.currency ?? "GBP").toUpperCase();
+    const originalPrice = snapshot?.unitPrice ?? item.unitPrice ?? item.product.price;
+    const settlementPrice = snapshot?.settlementUnitPriceMinor
+      ? Number(snapshot.settlementUnitPriceMinor) / 100
+      : originalPrice;
+    return {
+      productId: item.productId,
+      productName: item.product.name,
+      productImage: item.product.images?.[0],
+      quantity: item.quantity,
+      price: settlementPrice,
+      originalPrice,
+      originalCurrency,
+      settlementLineTotalMinor: snapshot?.settlementLineTotalMinor,
+      appliedRate: snapshot?.appliedRate,
+      rateSource: snapshot?.rateSource,
+      rateTimestamp: snapshot?.rateTimestamp,
+      farmerId: item.product.farmerId,
+      farmerName: item.product.farmerName,
+    };
+  });
 }
 
 function serializeQuote(quote: Awaited<ReturnType<typeof paymentRepository.getQuote>>) {
@@ -178,6 +232,7 @@ function serializeQuote(quote: Awaited<ReturnType<typeof paymentRepository.getQu
     shippingMinor: quote.shippingMinor.toString(),
     platformFeeMinor: quote.platformFeeMinor.toString(),
     totalMinor: quote.totalMinor.toString(),
+    pricingSnapshot: data.pricingSnapshot,
     expiresAt: quote.expiresAt,
     items: data.items ?? [],
     deliveryAddress: data.deliveryAddress,
@@ -364,20 +419,81 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
           sellerIds: missingChoiceSellerIds,
         });
       }
-      if (selectedCart.some((item) => (item.product.currency ?? "GBP") !== "GBP")) {
-        return res.status(400).json({ error: "Online checkout currently supports GBP products only" });
-      }
       const currency = input.currency ?? paymentRuntimeConfig.defaultCurrency;
+      if (!paymentRuntimeConfig.supportedCurrencies.includes(currency)) {
+        return res.status(400).json({
+          error: `Checkout settlement in ${currency} is not enabled.`,
+          code: "unsupported_settlement_currency",
+        });
+      }
       const availability = await storage.validateCart(selectedCart.map((item) => ({ productId: item.productId, quantity: item.quantity })));
       if (!availability.ok) return res.status(409).json({ error: "Cart availability changed", issues: availability.issues });
       if (selectedCart.some((item) => item.product.farmerId === userId)) {
         return res.status(400).json({ error: "You cannot order your own product" });
       }
-      const rawSubtotal = selectedCart.reduce(
-        (sum, item) =>
-          sum + (item.unitPrice ?? item.product.price) * item.quantity,
-        0,
-      );
+      const rateSnapshot = await getExchangeRateSnapshot();
+      const sourceCurrencies = selectedCart.map((item) => (item.product.currency ?? "GBP").toUpperCase());
+      const needsVerifiedRates =
+        currency !== "GBP" || sourceCurrencies.some((sourceCurrency) => sourceCurrency !== "GBP");
+      if (
+        needsVerifiedRates &&
+        (rateSnapshot.stale || rateSnapshot.unavailable || !rateSnapshot.rates[currency])
+      ) {
+        return res.status(503).json({
+          error: "Fresh provider-backed exchange rates are unavailable for this checkout. Try again when rates refresh.",
+          code: "exchange_rates_unavailable",
+        });
+      }
+      const rateTable = rateSnapshot.rates;
+      let convertedSubtotalMinor = BigInt(0);
+      const quotedItems: NonNullable<QuoteData["items"]> = [];
+      try {
+        for (const item of selectedCart) {
+          const sourceCurrency = (item.product.currency ?? "GBP").toUpperCase();
+          const unitPrice = item.unitPrice ?? item.product.price;
+          const originalUnitPriceMinor = toCurrencyMinor(unitPrice, sourceCurrency);
+          const originalLineTotalMinor = originalUnitPriceMinor * BigInt(item.quantity);
+          const lineSnapshot = createMoneySnapshot(
+            originalLineTotalMinor,
+            sourceCurrency,
+            currency,
+            rateTable,
+            rateSnapshot.provider,
+            rateSnapshot.providerUpdatedAt,
+          );
+          const unitSnapshot = createMoneySnapshot(
+            originalUnitPriceMinor,
+            sourceCurrency,
+            currency,
+            rateTable,
+            rateSnapshot.provider,
+            rateSnapshot.providerUpdatedAt,
+          );
+          convertedSubtotalMinor += BigInt(lineSnapshot.settlementAmountMinor);
+          quotedItems.push({
+            productId: item.productId,
+            name: item.product.name,
+            image: item.product.images?.[0],
+            quantity: item.quantity,
+            unitPrice,
+            currency: sourceCurrency,
+            originalUnitPriceMinor: originalUnitPriceMinor.toString(),
+            originalLineTotalMinor: originalLineTotalMinor.toString(),
+            settlementUnitPriceMinor: unitSnapshot.settlementAmountMinor,
+            settlementLineTotalMinor: lineSnapshot.settlementAmountMinor,
+            appliedRate: lineSnapshot.appliedRate,
+            rateSource: lineSnapshot.rateSource,
+            rateTimestamp: lineSnapshot.rateTimestamp,
+            farmerId: item.product.farmerId,
+            farmerName: item.product.farmerName,
+          });
+        }
+      } catch (error) {
+        return res.status(503).json({
+          error: error instanceof Error ? error.message : "A verified exchange rate is unavailable for this checkout.",
+          code: "exchange_rate_unavailable",
+        });
+      }
       let shippingMinor: bigint;
       if (input.shippingChoices && input.deliveryAddressStruct) {
         const drop = geocodePostcode({
@@ -430,45 +546,33 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
         shippingMinor =
           input.deliveryMethod === "express"
             ? BigInt(599)
-            : input.deliveryMethod === "pickup" || rawSubtotal >= 30
+              : input.deliveryMethod === "pickup" || Number(convertCurrencyMinor(convertedSubtotalMinor, currency, "GBP", rateTable)) / 100 >= 30
               ? BigInt(0)
               : BigInt(499);
       }
-      const basePricing = pricingService.quote(
-        selectedCart,
-        "GBP",
-        shippingMinor,
+      let settlementShippingMinor: bigint;
+      try {
+        settlementShippingMinor = convertCurrencyMinor(shippingMinor, "GBP", currency, rateTable);
+      } catch (error) {
+        return res.status(503).json({
+          error: error instanceof Error ? error.message : "A verified shipping conversion is unavailable.",
+          code: "exchange_rate_unavailable",
+        });
+      }
+      const pricing = pricingService.quoteFromMinorAmounts(
+        convertedSubtotalMinor,
+        currency,
+        settlementShippingMinor,
         paymentRuntimeConfig.platformFeeBps,
       );
-      let pricing = basePricing;
-      if (currency === "INR") {
-        const snapshot = await getExchangeRateSnapshot();
-        const inrRate = snapshot.rates.INR;
-        if (!Number.isFinite(inrRate) || inrRate <= 0) {
-          return res.status(503).json({
-            error: "INR checkout is temporarily unavailable because the exchange rate could not be verified",
-          });
-        }
-        const convertMinor = (amountMinor: string) =>
-          BigInt(Math.round(Number(amountMinor) * inrRate));
-        const subtotalMinor = convertMinor(basePricing.subtotal.amountMinor);
-        const taxMinor = convertMinor(basePricing.tax.amountMinor);
-        const shippingInrMinor = convertMinor(basePricing.shipping.amountMinor);
-        const platformFeeMinor = convertMinor(basePricing.platformFee.amountMinor);
-        const totalMinor =
-          subtotalMinor + taxMinor + shippingInrMinor + platformFeeMinor;
-        const money = (amountMinor: bigint) => ({
-          currency: "INR" as const,
-          amountMinor: amountMinor.toString(),
-        });
-        pricing = {
-          subtotal: money(subtotalMinor),
-          tax: money(taxMinor),
-          shipping: money(shippingInrMinor),
-          platformFee: money(platformFeeMinor),
-          total: money(totalMinor),
-        };
-      }
+      const pricingSnapshot = {
+        settlementCurrency: currency,
+        rateBaseCurrency: rateSnapshot.baseCurrency,
+        rateSource: rateSnapshot.provider,
+        providerUpdatedAt: rateSnapshot.providerUpdatedAt,
+        fetchedAt: rateSnapshot.fetchedAt,
+        stale: rateSnapshot.stale,
+      };
       const sellerIds = requestedSellerIds;
       const fingerprint = cartFingerprint(selectedCart);
       const expiresAt = new Date(Date.now() + paymentRuntimeConfig.quoteTtlMinutes * 60_000);
@@ -499,15 +603,8 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
           shippingChoices: selectedShippingChoices,
           deliveryAddressStruct: input.deliveryAddressStruct,
           deliveryAddress,
-          items: selectedCart.map((item) => ({
-            productId: item.productId,
-            name: item.product.name,
-            image: item.product.images?.[0],
-            quantity: item.quantity,
-            unitPrice: item.unitPrice ?? item.product.price,
-            farmerId: item.product.farmerId,
-            farmerName: item.product.farmerName,
-          })),
+          items: quotedItems,
+          pricingSnapshot,
         },
         expiresAt,
       });

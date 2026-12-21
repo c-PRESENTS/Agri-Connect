@@ -152,16 +152,6 @@ async function evaluateReorder(
         message: "You cannot add your own product to the cart.",
       };
     }
-    if ((product.currency ?? "GBP") !== "GBP") {
-      return {
-        ...base,
-        ...current,
-        changes,
-        status: "unsupported_currency",
-        message: "This product's currency is not supported by the current cart.",
-      };
-    }
-
     const remainingStock = Math.max(0, product.stock - existingCartQuantity);
     if (remainingStock === 0) {
       return {

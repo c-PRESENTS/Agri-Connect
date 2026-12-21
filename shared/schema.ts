@@ -208,7 +208,7 @@ export interface Product {
   name: string;
   description: string;
   price: number;
-  currency?: "GBP" | "INR";
+  currency?: string;
   unit: string;
   stock: number;
   categoryId: string;
@@ -264,7 +264,7 @@ export interface InsertProduct {
   name: string;
   description: string;
   price: number;
-  currency?: "GBP" | "INR";
+  currency?: string;
   unit: string;
   stock: number;
   categoryId: string;
@@ -464,6 +464,7 @@ export const insertProductSchema = z.object({
   name: z.string().min(1).max(200),
   description: z.string().min(1).max(5000),
   price: z.number().nonnegative(),
+  currency: z.string().regex(/^[A-Za-z]{3}$/, "Use a three-letter ISO 4217 currency code.").transform((value) => value.toUpperCase()).optional(),
   unit: z.string().min(1).max(40),
   stock: z.number().int().nonnegative(),
   categoryId: z.string().min(1),

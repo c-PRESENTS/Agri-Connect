@@ -149,16 +149,21 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
   const format = useCallback(
     (amount: number, options: MoneyFormatOptions = {}) => {
       const sourceCurrency = (options.sourceCurrency ?? BASE_CURRENCY).toUpperCase();
-      const displayCurrency = resolveDisplayCurrency(requestedCurrency, sourceCurrency, rates);
+      const hasFreshRates = Boolean(exchangeRates && !exchangeRates.stale && !exchangeRates.unavailable);
+      const displayCurrency = hasFreshRates
+        ? resolveDisplayCurrency(requestedCurrency, sourceCurrency, rates)
+        : sourceCurrency;
       const hasTargetRate = displayCurrency === requestedCurrency;
-      return formatCurrencyAmount(
+      const converted = displayCurrency !== sourceCurrency;
+      const formatted = formatCurrencyAmount(
         convertCurrencyAmount(amount, sourceCurrency, displayCurrency, rates),
         displayCurrency,
         locale,
-        options.includeCode ?? !hasTargetRate,
+        options.includeCode ?? (!hasTargetRate || converted),
       );
+      return converted ? `${formatted} (estimate; source ${sourceCurrency})` : formatted;
     },
-    [locale, rates, requestedCurrency],
+    [exchangeRates, locale, rates, requestedCurrency],
   );
 
   const value = useMemo<CurrencyContextValue>(() => ({
