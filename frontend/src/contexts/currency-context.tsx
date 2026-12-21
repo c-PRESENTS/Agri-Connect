@@ -15,10 +15,14 @@ import {
   BASE_CURRENCY,
   convertCurrencyAmount,
   formatCurrencyAmount,
+  resolveDisplayCurrency,
 } from "@/lib/currency";
+import { detectRegionFromBrowser } from "@/lib/region-detection";
 
 const REGION_STORAGE_KEY = "agriconnect-region";
+const REGION_SOURCE_KEY = "agriconnect-region-source";
 const REGION_CHANGE_EVENT = "agriconnect-region-changed";
+type RegionSource = "manual" | "live-location" | "profile";
 
 interface ExchangeRateResponse {
   baseCurrency: "GBP";
@@ -42,7 +46,7 @@ interface CurrencyContextValue {
   rates: Record<string, number>;
   ratesStale: boolean;
   ratesUnavailable: boolean;
-  setRegion: (region: Region) => void;
+  setRegion: (region: Region, source?: RegionSource) => void;
   convert: (amount: number, sourceCurrency?: string) => number;
   format: (amount: number, options?: MoneyFormatOptions) => string;
 }
@@ -53,7 +57,14 @@ const CurrencyContext = createContext<CurrencyContextValue | null>(null);
 function storedRegion(): Region {
   if (typeof window === "undefined") return gbRegion;
   const code = window.localStorage.getItem(REGION_STORAGE_KEY);
-  return regions.find((region) => region.code === code) ?? gbRegion;
+  const saved = regions.find((region) => region.code === code);
+  if (saved) {
+    if (!window.localStorage.getItem(REGION_SOURCE_KEY)) {
+      window.localStorage.setItem(REGION_SOURCE_KEY, "manual");
+    }
+    return saved;
+  }
+  return detectRegionFromBrowser(regions) ?? gbRegion;
 }
 
 export function CurrencyProvider({ children }: { children: ReactNode }) {
@@ -73,14 +84,17 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!user?.preferredCurrency) return;
+    const source = localStorage.getItem(REGION_SOURCE_KEY);
+    if (source === "manual" || source === "live-location") return;
     const matchingRegion = regions.find(
       (candidate) => candidate.currency === user.preferredCurrency,
     );
-    if (matchingRegion && matchingRegion.currency !== region.currency) {
+    if (matchingRegion) {
       setRegionState(matchingRegion);
       localStorage.setItem(REGION_STORAGE_KEY, matchingRegion.code);
+      localStorage.setItem(REGION_SOURCE_KEY, "profile");
     }
-  }, [region.currency, user?.preferredCurrency]);
+  }, [user?.preferredCurrency]);
 
   useEffect(() => {
     const syncRegion = (event: StorageEvent | Event) => {
@@ -101,9 +115,10 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const setRegion = useCallback((next: Region) => {
+  const setRegion = useCallback((next: Region, source: RegionSource = "manual") => {
     setRegionState(next);
     localStorage.setItem(REGION_STORAGE_KEY, next.code);
+    localStorage.setItem(REGION_SOURCE_KEY, source);
     window.dispatchEvent(new CustomEvent(REGION_CHANGE_EVENT, { detail: { code: next.code } }));
 
     if (user && user.preferredCurrency !== next.currency) {
@@ -132,19 +147,18 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
   );
 
   const format = useCallback(
-    (amount: number, options: MoneyFormatOptions = {}) =>
-      formatCurrencyAmount(
-        convertCurrencyAmount(
-          amount,
-          options.sourceCurrency ?? BASE_CURRENCY,
-          currency,
-          rates,
-        ),
-        currency,
+    (amount: number, options: MoneyFormatOptions = {}) => {
+      const sourceCurrency = (options.sourceCurrency ?? BASE_CURRENCY).toUpperCase();
+      const displayCurrency = resolveDisplayCurrency(requestedCurrency, sourceCurrency, rates);
+      const hasTargetRate = displayCurrency === requestedCurrency;
+      return formatCurrencyAmount(
+        convertCurrencyAmount(amount, sourceCurrency, displayCurrency, rates),
+        displayCurrency,
         locale,
-        options.includeCode ?? false,
-      ),
-    [currency, locale, rates],
+        options.includeCode ?? !hasTargetRate,
+      );
+    },
+    [locale, rates, requestedCurrency],
   );
 
   const value = useMemo<CurrencyContextValue>(() => ({

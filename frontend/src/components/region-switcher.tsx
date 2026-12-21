@@ -14,6 +14,7 @@ import { regions } from "@/lib/categories";
 import type { Region } from "@shared/schema";
 import { useTranslation } from "react-i18next";
 import { useCurrency } from "@/contexts/currency-context";
+import { detectRegionFromBrowser } from "@/lib/region-detection";
 
 interface RegionSwitcherProps {
   onRegionChange?: (region: Region) => void;
@@ -40,55 +41,6 @@ function getCountryFlag(code: string) {
 
 const defaultPopularCodes = ["GB", "IN", "US", "AE", "NG", "BR"];
 
-/** Map IANA timezones to ISO country codes for regions where browser locale
- *  alone is ambiguous (e.g. "en" without a country tag). Covers the major
- *  regions present in our region list. */
-const TZ_TO_COUNTRY: Record<string, string> = {
-  "Europe/London": "GB", "Europe/Dublin": "IE", "Europe/Paris": "FR",
-  "Europe/Berlin": "DE", "Europe/Madrid": "ES", "Europe/Rome": "IT",
-  "Europe/Amsterdam": "NL", "Europe/Brussels": "BE", "Europe/Lisbon": "PT",
-  "Europe/Vienna": "AT", "Europe/Zurich": "CH", "Europe/Stockholm": "SE",
-  "Europe/Oslo": "NO", "Europe/Copenhagen": "DK", "Europe/Helsinki": "FI",
-  "Europe/Warsaw": "PL", "Europe/Athens": "GR", "Europe/Moscow": "RU",
-  "Europe/Kiev": "UA", "Europe/Prague": "CZ", "Europe/Bucharest": "RO",
-  "Europe/Budapest": "HU",
-  "America/New_York": "US", "America/Chicago": "US", "America/Denver": "US",
-  "America/Los_Angeles": "US", "America/Phoenix": "US",
-  "America/Toronto": "CA", "America/Vancouver": "CA",
-  "America/Mexico_City": "MX", "America/Sao_Paulo": "BR",
-  "America/Argentina/Buenos_Aires": "AR",
-  "Asia/Kolkata": "IN", "Asia/Calcutta": "IN", "Asia/Dubai": "AE",
-  "Asia/Tokyo": "JP", "Asia/Shanghai": "CN", "Asia/Singapore": "SG",
-  "Asia/Hong_Kong": "HK", "Asia/Seoul": "KR", "Asia/Bangkok": "TH",
-  "Asia/Jakarta": "ID", "Asia/Manila": "PH", "Asia/Karachi": "PK",
-  "Asia/Dhaka": "BD", "Asia/Riyadh": "SA",
-  "Africa/Lagos": "NG", "Africa/Nairobi": "KE", "Africa/Johannesburg": "ZA",
-  "Africa/Cairo": "EG", "Africa/Casablanca": "MA",
-  "Australia/Sydney": "AU", "Australia/Melbourne": "AU", "Pacific/Auckland": "NZ",
-};
-
-function detectRegionFromBrowser(): Region | undefined {
-  try {
-    // 1) Browser locale country tag (e.g. "en-GB" → "GB").
-    const lang = typeof navigator !== "undefined" ? navigator.language : "";
-    const langCode = lang.split("-")[1]?.toUpperCase();
-    if (langCode) {
-      const r = regions.find((x) => x.code === langCode);
-      if (r) return r;
-    }
-    // 2) Fall back to IANA timezone mapping.
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const country = TZ_TO_COUNTRY[tz];
-    if (country) {
-      const r = regions.find((x) => x.code === country);
-      if (r) return r;
-    }
-  } catch {
-    /* ignore — non-browser env or restricted Intl */
-  }
-  return undefined;
-}
-
 export function RegionSwitcher({ onRegionChange }: RegionSwitcherProps) {
   const { t } = useTranslation();
   const { region: globalRegion, setRegion } = useCurrency();
@@ -109,7 +61,7 @@ export function RegionSwitcher({ onRegionChange }: RegionSwitcherProps) {
   });
 
   useEffect(() => {
-    const auto = detectRegionFromBrowser();
+    const auto = detectRegionFromBrowser(regions);
     if (auto && auto.code !== selectedRegion.code) {
       setDetectedRegion(auto);
     }

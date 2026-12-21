@@ -72,13 +72,15 @@ export class RegionalMarketplaceRepository {
     const row = result.rows[0];
     return row ? { id: row.id, name: row.name, countryCode: row.country_code, distanceKm: Number(row.distance_km) } : null;
   }
-  async getEligibleProductRegions(productIds: string[]): Promise<Map<string, { regionId: string; regionName: string; canFulfil: boolean }>> {
+  async getEligibleProductRegions(productIds: string[]): Promise<Map<string, { regionId: string; regionName: string; canFulfil: boolean; organisationId: string | null; organisationName: string | null }>> {
     if (productIds.length === 0) return new Map();
     const result = await pool.query(
-      `SELECT p.id,r.id AS region_id,r.name AS region_name,sra.can_fulfil
+      `SELECT p.id,r.id AS region_id,r.name AS region_name,sra.can_fulfil,
+              o.id AS organisation_id,o.name AS organisation_name
          FROM commerce_products p
          JOIN market_regions r ON r.id=p.region_id AND r.active=true
          JOIN seller_region_assignments sra ON sra.seller_id=p.farmer_id AND sra.region_id=p.region_id
+         LEFT JOIN organisations o ON o.id=sra.organisation_id AND o.status='approved'
          JOIN users u ON u.id=p.farmer_id
         WHERE p.id=ANY($1::varchar[]) AND sra.status='active' AND sra.can_publish=true
           AND (sra.effective_at IS NULL OR sra.effective_at<=now())
@@ -87,9 +89,15 @@ export class RegionalMarketplaceRepository {
       [productIds],
     );
     return new Map(
-      result.rows.map((row: { id: string; region_id: string; region_name: string; can_fulfil: boolean }) => [
+      result.rows.map((row: { id: string; region_id: string; region_name: string; can_fulfil: boolean; organisation_id: string | null; organisation_name: string | null }) => [
         row.id,
-        { regionId: row.region_id, regionName: row.region_name, canFulfil: row.can_fulfil },
+        {
+          regionId: row.region_id,
+          regionName: row.region_name,
+          canFulfil: row.can_fulfil,
+          organisationId: row.organisation_id ?? null,
+          organisationName: row.organisation_name ?? null,
+        },
       ]),
     );
   }

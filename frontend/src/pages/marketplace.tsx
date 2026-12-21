@@ -15,6 +15,8 @@ import { Badge } from "@/components/ui/badge";
 import { useCatalogCategories } from "@/hooks/use-catalog-categories";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useLiveLocation } from "@/contexts/live-location-context";
+import { useCurrency } from "@/contexts/currency-context";
+import { getRegionMapCenter } from "@/lib/region-detection";
 import { useToast } from "@/hooks/use-toast";
 import type { Category, Product } from "@shared/schema";
 
@@ -48,6 +50,7 @@ function MarketplaceFilters(props: any) {
 export default function MarketplacePage() {
   const [, navigate] = useLocation();
   const { location } = useLiveLocation();
+  const { region: currencyRegion } = useCurrency();
   const { toast } = useToast();
   const { data: categories = [] } = useCatalogCategories("buyer");
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
@@ -72,7 +75,11 @@ export default function MarketplacePage() {
     window.history.replaceState(null, "", `/marketplace${next.size ? `?${next.toString()}` : ""}`);
   }, [filters.categoryId, filters.regionId, filters.search, filters.subcategoryId]);
   const selectedRegion = regions.find((region) => region.id === filters.regionId);
-  const center: [number, number] = [selectedRegion?.latitude ?? location?.latitude ?? 52.3555, selectedRegion?.longitude ?? location?.longitude ?? -1.1743];
+  const regionCenter = getRegionMapCenter(currencyRegion);
+  const center: [number, number] = [
+    selectedRegion?.latitude ?? location?.latitude ?? regionCenter[0],
+    selectedRegion?.longitude ?? location?.longitude ?? regionCenter[1],
+  ];
   const focusSeller = (sellerId: string) => productRefs.current.get(sellerId)?.scrollIntoView({ behavior: "smooth", block: "center" });
   const filterProps = { ...filters, regions, categories, onChange: update };
   return <div className="min-h-screen bg-background"><TopNavigation /><main className="mx-auto max-w-[1600px] px-3 py-5 sm:px-5">

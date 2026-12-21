@@ -13,6 +13,12 @@ import { getPlatformAdminAccess, hasOrganisationPermission } from "../../organis
 import { regionalMarketplaceRepository } from "../../repositories/regional-marketplace-repository";
 import { regionalMarketplaceService } from "../../regional-marketplace/service";
 import { marketplaceMapConfig } from "../../regional-marketplace/provider-config";
+import {
+  geocodeLocation,
+  reverseGeocodeLocation,
+  LocationNotFoundError,
+  GeocodingUnavailableError,
+} from "../../location/geocoder";
 
 function numberQuery(value: unknown): number | undefined {
   if (typeof value !== "string" || value.trim() === "") return undefined;
@@ -37,6 +43,58 @@ async function mayReviewAssignment(req: Request, assignmentId: string): Promise<
 }
 
 export function registerRegionalMarketplaceRoutes(app: Express): void {
+  app.get("/api/location/reverse", async (req, res) => {
+    const latitude = numberQuery(req.query.lat);
+    const longitude = numberQuery(req.query.lng);
+    if (
+      latitude === undefined ||
+      longitude === undefined ||
+      latitude < -90 ||
+      latitude > 90 ||
+      longitude < -180 ||
+      longitude > 180
+    ) {
+      return res.status(400).json({ error: "Valid lat and lng query parameters are required" });
+    }
+    try {
+      const resolved = await reverseGeocodeLocation(latitude, longitude);
+      return res.json(resolved);
+    } catch (error) {
+      if (error instanceof LocationNotFoundError) {
+        return res.json({
+          label: `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`,
+          latitude,
+          longitude,
+          countryCode: null,
+          provider: "coordinates",
+        });
+      }
+      if (error instanceof GeocodingUnavailableError) {
+        return res.status(503).json({ error: error.message });
+      }
+      return res.status(500).json({ error: "Failed to resolve location" });
+    }
+  });
+
+  app.get("/api/location/search", async (req, res) => {
+    const query = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 120) : "";
+    if (query.length < 2) {
+      return res.status(400).json({ error: "Enter at least 2 characters to search a place" });
+    }
+    try {
+      const resolved = await geocodeLocation(query);
+      return res.json(resolved);
+    } catch (error) {
+      if (error instanceof LocationNotFoundError) {
+        return res.status(404).json({ error: error.message });
+      }
+      if (error instanceof GeocodingUnavailableError) {
+        return res.status(503).json({ error: error.message });
+      }
+      return res.status(500).json({ error: "Failed to search place" });
+    }
+  });
+
   app.get("/api/marketplace/config", (_req, res) => res.json(marketplaceMapConfig()));
   app.get("/api/marketplace/regions", async (_req, res) => res.json(await regionalMarketplaceRepository.listRegions()));
   app.get("/api/marketplace/organisations", async (req, res) => {

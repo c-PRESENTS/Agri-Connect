@@ -1,8 +1,11 @@
 import { useEffect, useMemo } from "react";
-import { MapContainer, Marker, Popup, TileLayer, useMap } from "react-leaflet";
+import { Circle, MapContainer, Marker, Popup, TileLayer, useMap } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { Crosshair, Navigation } from "lucide-react";
 import { MAP_TILE_REFERRER_POLICY } from "@/lib/map-tiles";
+import { useLiveLocation } from "@/contexts/live-location-context";
+import { useCurrency } from "@/contexts/currency-context";
 
 export type MarketplaceMarker = {
   sellerId: string;
@@ -10,9 +13,13 @@ export type MarketplaceMarker = {
   latitude: number;
   longitude: number;
   location: string;
+  regionName?: string | null;
+  organisationName?: string | null;
   productCount: number;
   minimumPrice: number;
+  currency?: string;
   rating: number;
+  distance?: number;
   productIds: string[];
 };
 
@@ -23,16 +30,25 @@ const sellerIcon = L.divIcon({
   iconAnchor: [14, 14],
 });
 
-function FitMarkers({ markers, fallback }: { markers: MarketplaceMarker[]; fallback: [number, number] }) {
+const liveUserIcon = L.divIcon({
+  className: "",
+  html: '<div style="height:20px;width:20px;border-radius:999px;background:#2563eb;border:3px solid white;box-shadow:0 0 0 5px rgba(37,99,235,.25)"></div>',
+  iconSize: [20, 20],
+  iconAnchor: [10, 10],
+});
+
+function FitMarkers({ markers, fallback, userPos }: { markers: MarketplaceMarker[]; fallback: [number, number]; userPos: [number, number] | null }) {
   const map = useMap();
   useEffect(() => {
     if (markers.length === 0) {
-      map.setView(fallback, 8);
+      map.setView(userPos ?? fallback, userPos ? 12 : 8);
       return;
     }
-    const bounds = L.latLngBounds(markers.map((marker) => [marker.latitude, marker.longitude] as [number, number]));
+    const points: [number, number][] = markers.map((marker) => [marker.latitude, marker.longitude]);
+    if (userPos) points.push(userPos);
+    const bounds = L.latLngBounds(points);
     map.fitBounds(bounds, { padding: [36, 36], maxZoom: 12 });
-  }, [fallback, map, markers]);
+  }, [fallback, map, markers, userPos]);
   return null;
 }
 
@@ -45,26 +61,68 @@ export function MarketplaceResultsMap({ markers, center, tileUrl, attribution, p
   googleMapsApiKey?: string;
   onSellerSelect(sellerId: string): void;
 }) {
+  const { location: liveLocation, isTracking, refresh: refreshLiveLocation } = useLiveLocation();
+  const { format } = useCurrency();
+  const userPos: [number, number] | null = liveLocation ? [liveLocation.latitude, liveLocation.longitude] : null;
   const signature = useMemo(() => markers.map((marker) => `${marker.sellerId}:${marker.latitude}:${marker.longitude}`).join("|"), [markers]);
   if (provider === "google" && googleMapsApiKey) {
     return <GoogleMarketplaceMap markers={markers} center={center} apiKey={googleMapsApiKey} onSellerSelect={onSellerSelect} />;
   }
   return (
-    <MapContainer center={center} zoom={8} className="h-full min-h-[300px] w-full" scrollWheelZoom>
-      <TileLayer url={tileUrl} attribution={attribution} referrerPolicy={MAP_TILE_REFERRER_POLICY} />
-      <FitMarkers key={signature} markers={markers} fallback={center} />
-      {markers.map((marker) => (
-        <Marker key={marker.sellerId} position={[marker.latitude, marker.longitude]} icon={sellerIcon} eventHandlers={{ click: () => onSellerSelect(marker.sellerId) }}>
-          <Popup>
-            <button type="button" className="text-left" onClick={() => onSellerSelect(marker.sellerId)}>
-              <strong>{marker.sellerName}</strong><br />
-              <span>{marker.location}</span><br />
-              <span>{marker.productCount} matching {marker.productCount === 1 ? "product" : "products"}</span>
-            </button>
-          </Popup>
-        </Marker>
-      ))}
-    </MapContainer>
+    <div className="relative h-full min-h-[300px] w-full">
+      <button
+        type="button"
+        onClick={refreshLiveLocation}
+        className={`absolute right-3 top-3 z-[1000] inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold shadow-md backdrop-blur-md transition ${
+          isTracking && liveLocation?.source === "device"
+            ? "border-blue-600 bg-blue-600 text-white hover:bg-blue-700"
+            : "border-border bg-background/95 text-foreground hover:bg-muted"
+        }`}
+        title="Track my exact current location"
+      >
+        <Crosshair className="h-3.5 w-3.5" />
+        <span>{isTracking && liveLocation?.source === "device" ? "Live GPS" : "My Location"}</span>
+      </button>
+      <MapContainer center={center} zoom={8} className="h-full min-h-[300px] w-full" scrollWheelZoom>
+        <TileLayer url={tileUrl} attribution={attribution} referrerPolicy={MAP_TILE_REFERRER_POLICY} />
+        <FitMarkers key={signature} markers={markers} fallback={center} userPos={userPos} />
+        {userPos && liveLocation?.accuracyMeters != null && liveLocation.accuracyMeters < 5000 && (
+          <Circle center={userPos} radius={liveLocation.accuracyMeters} pathOptions={{ color: "#2563eb", fillColor: "#3b82f6", fillOpacity: 0.14, weight: 1.5 }} />
+        )}
+        {userPos && (
+          <Marker position={userPos} icon={liveUserIcon}>
+            <Popup>
+              <strong>Your location</strong><br />
+              <span>{liveLocation?.label}</span>
+            </Popup>
+          </Marker>
+        )}
+        {markers.map((marker) => (
+          <Marker key={marker.sellerId} position={[marker.latitude, marker.longitude]} icon={sellerIcon} eventHandlers={{ click: () => onSellerSelect(marker.sellerId) }}>
+            <Popup>
+              <div className="space-y-1 text-left text-xs">
+                <button type="button" className="text-left" onClick={() => onSellerSelect(marker.sellerId)}>
+                  <strong className="text-sm">{marker.sellerName}</strong><br />
+                  {marker.organisationName && <span className="font-semibold text-emerald-700">{marker.organisationName}<br /></span>}
+                  <span>{marker.location}</span><br />
+                  <span>{marker.productCount} matching {marker.productCount === 1 ? "product" : "products"} · from {format(marker.minimumPrice, { sourceCurrency: marker.currency || "GBP" })}</span>
+                </button>
+                <div className="pt-1">
+                  <a
+                    href={`https://www.google.com/maps/dir/?api=1&destination=${marker.latitude},${marker.longitude}${userPos ? `&origin=${userPos[0]},${userPos[1]}` : ""}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-bold text-blue-600 hover:underline"
+                  >
+                    <Navigation className="h-3 w-3" /> Directions
+                  </a>
+                </div>
+              </div>
+            </Popup>
+          </Marker>
+        ))}
+      </MapContainer>
+    </div>
   );
 }
 

@@ -25,6 +25,8 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
+import { useLiveLocation } from "@/contexts/live-location-context";
+import { useCurrency } from "@/contexts/currency-context";
 import { 
   SidebarProvider,
   SidebarInset,
@@ -570,41 +572,8 @@ export default function FarmersHelp() {
   const [selectedTopic, setSelectedTopic] = useState<GuidanceTopic | null>(null);
   const [openArticle, setOpenArticle] = useState<KnowledgeArticle | null>(null);
   const { toast } = useToast();
-
-  useEffect(() => {
-    detectLocation();
-  }, []);
-
-  const detectLocation = async () => {
-    if (!navigator.geolocation) return;
-    let resolved = false;
-    const finish = (data: LocationData) => {
-      if (resolved) return;
-      resolved = true;
-      setLocationData(data);
-      analyzeLocationAndRecommend(data);
-    };
-    // Hard timeout so the page never hangs waiting on a permission prompt.
-    setTimeout(() => {
-      resolved = true;
-    }, 8000);
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const { latitude, longitude } = position.coords;
-        finish({
-          latitude,
-          longitude,
-          region: "Your region",
-          state: "Your area",
-          district: "Local district",
-          climate: "Temperate",
-          soilType: "Mixed loam",
-        });
-      },
-      () => { /* permission denied — page already renders without location */ },
-      { timeout: 7000, enableHighAccuracy: false }
-    );
-  };
+  const { location: liveLocation, status: locationStatus, refresh: refreshLiveLocation } = useLiveLocation();
+  const { region } = useCurrency();
 
   const analyzeLocationAndRecommend = async (location: LocationData) => {
     setIsAnalyzing(true);
@@ -664,6 +633,25 @@ export default function FarmersHelp() {
     } finally {
       setIsAnalyzing(false);
     }
+  };
+
+  useEffect(() => {
+    if (!liveLocation) return;
+    const data: LocationData = {
+      latitude: liveLocation.latitude,
+      longitude: liveLocation.longitude,
+      region: liveLocation.countryCode || region.code,
+      state: liveLocation.countryCode || region.name,
+      district: liveLocation.label,
+      climate: "Not determined",
+      soilType: "Not determined",
+    };
+    setLocationData(data);
+    void analyzeLocationAndRecommend(data);
+  }, [liveLocation, region.code, region.name]);
+
+  const detectLocation = () => {
+    refreshLiveLocation();
   };
 
   const handleBack = () => {
@@ -729,12 +717,13 @@ export default function FarmersHelp() {
                       {!locationData && (
                         <Button
                           onClick={detectLocation}
+                        disabled={locationStatus === "requesting"}
                           size="lg"
                           className="h-10 gap-1.5 rounded-lg bg-emerald-700 px-4 text-sm font-black text-white shadow-sm hover:bg-emerald-800"
                           data-testid="button-personalize"
                         >
                           <MapPin className="h-4 w-4" />
-                          Personalize for my region
+                          {locationStatus === "requesting" ? "Finding your location…" : "Personalize for my region"}
                         </Button>
                       )}
                     </div>

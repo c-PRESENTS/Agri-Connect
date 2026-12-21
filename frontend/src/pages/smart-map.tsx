@@ -12,7 +12,8 @@ import {
   Clock, Users, ShoppingBag, ChevronRight, ChevronLeft, ChevronDown,
   RefreshCw, FileText, Globe, Crosshair, Radio, Wheat, Package,
   Star, Leaf, AlertTriangle, Store, ShieldCheck, Filter, SlidersHorizontal,
-  Globe2, Loader2, CheckCircle2, Building2, Landmark
+  Globe2, Loader2, CheckCircle2, Building2, Landmark, Navigation, Maximize2,
+  MapPin, ExternalLink
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -36,6 +37,7 @@ import { useLocation, useSearch } from "wouter";
 import { resolveProductImageForProduct } from "@/lib/product-images";
 import { distanceKm, isWithinRadius } from "@/lib/nearby-distance";
 import { getPublicLocationLabel, hasValidPublicCoordinates } from "@/lib/public-map-location";
+import { getRegionMapCenter } from "@/lib/region-detection";
 import type { Product, LocalNeed } from "@shared/schema";
 import { FavoriteProductButton } from "@/components/favorite-product-button";
 import { useCurrency } from "@/contexts/currency-context";
@@ -62,11 +64,17 @@ type MarketplaceMarker = {
   latitude: number;
   longitude: number;
   location: string;
+  regionName?: string | null;
+  organisationId?: string | null;
+  organisationName?: string | null;
   productCount: number;
   minimumPrice: number;
+  currency?: string;
   rating: number;
+  distance?: number;
   productIds: string[];
   isLocal?: boolean;
+  isOnline?: boolean;
 };
 type MarketplaceResponse = {
   products: Product[];
@@ -103,19 +111,39 @@ const needIcon = (urgency: string) => {
   });
 };
 
-const userIcon = L.divIcon({
-  html: `<div style="width:20px;height:20px;border-radius:50%;background:#3b82f6;border:3px solid white;box-shadow:0 0 0 4px rgba(59,130,246,0.3)">
-    <div style="width:6px;height:6px;border-radius:50%;background:white;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%)"></div>
+const makeLiveUserIcon = (heading?: number | null) => L.divIcon({
+  html: `<div style="position:relative;width:28px;height:28px;">
+    <div style="position:absolute;inset:0;border-radius:50%;background:rgba(37,99,235,0.22);animation:pulse 2s cubic-bezier(0.4,0,0.6,1) infinite;"></div>
+    ${heading != null ? `<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-100%) rotate(${heading}deg);transform-origin:50% 100%;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:14px solid rgba(37,99,235,0.85);"></div>` : ""}
+    <div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:15px;height:15px;border-radius:50%;background:#2563eb;border:3px solid white;box-shadow:0 2px 6px rgba(0,0,0,0.4);"></div>
   </div>`,
-  className: "", iconSize: [20, 20], iconAnchor: [10, 10],
+  className: "", iconSize: [28, 28], iconAnchor: [14, 14],
 });
+
+const searchedPinIcon = L.divIcon({
+  html: `<div style="width:32px;height:32px;display:flex;align-items:center;justify-content:center;">
+    <svg width="30" height="30" viewBox="0 0 24 24" fill="#ea4335" stroke="#ffffff" stroke-width="1.8" style="filter:drop-shadow(0 2px 4px rgba(0,0,0,0.4));">
+      <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z"/>
+      <circle cx="12" cy="9" r="2.7" fill="#ffffff" stroke="none"/>
+    </svg>
+  </div>`,
+  className: "", iconSize: [32, 32], iconAnchor: [16, 30], popupAnchor: [0, -30],
+});
+
+const HYBRID_LABELS_URL = "https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}";
 
 const TILE_LAYERS = {
   standard: { url: OPENSTREETMAP_TILE_URL, attribution: OPENSTREETMAP_ATTRIBUTION, label: "Standard", icon: Map },
   satellite: { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", attribution: "© Esri", label: "Satellite", icon: Satellite },
+  hybrid: { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", attribution: "© Esri", label: "Hybrid Labels", icon: Globe },
   terrain: { url: "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", attribution: '© <a href="https://opentopomap.org">OpenTopoMap</a>', label: "Terrain / 3D", icon: Mountain },
-  hybrid: { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}", attribution: "© Esri", label: "Hybrid Topo", icon: Globe },
 };
+
+function googleDirectionsUrl(destLat: number, destLng: number, origin?: [number, number] | null): string {
+  const params = new URLSearchParams({ api: "1", destination: `${destLat},${destLng}` });
+  if (origin) params.set("origin", `${origin[0]},${origin[1]}`);
+  return `https://www.google.com/maps/dir/?${params.toString()}`;
+}
 
 const SURVEY_PARCELS = [
   { id: "TN-001", coords: [[52.5, -1.2], [52.5, -0.9], [52.3, -0.9], [52.3, -1.2]] as [number, number][], label: "Survey Block A - Arable", type: "arable", area: 245 },
@@ -165,6 +193,25 @@ function MapCenterTracker({ onChange }: { onChange: (c: [number, number]) => voi
   return null;
 }
 
+function RegionCenterController({
+  regionCode,
+  center,
+  preserveCurrentLocation,
+}: {
+  regionCode: string;
+  center: [number, number];
+  preserveCurrentLocation: boolean;
+}) {
+  const map = useMap();
+  const lastRegionCode = useRef(regionCode);
+  useEffect(() => {
+    if (lastRegionCode.current === regionCode) return;
+    lastRegionCode.current = regionCode;
+    if (!preserveCurrentLocation) map.setView(center, map.getZoom(), { animate: true });
+  }, [center, map, preserveCurrentLocation, regionCode]);
+  return null;
+}
+
 function calcArea(coords: [number, number][]): number {
   if (coords.length < 3) return 0;
   let area = 0;
@@ -202,10 +249,17 @@ const RIGHT_PANEL_TABS: { id: RightPanelType; icon: any; labelKey: string; short
 
 export default function SmartMapPage() {
   const { data: publishedCategories = [] } = useCatalogCategories("buyer");
-  const { format } = useCurrency();
+  const { format, region } = useCurrency();
   const { t } = useTranslation();
   const { user } = useAuth();
-  const { location: liveLocation, status: liveLocationStatus, refresh: refreshLiveLocation } = useLiveLocation();
+  const {
+    location: liveLocation,
+    status: liveLocationStatus,
+    isTracking,
+    error: liveLocationError,
+    refresh: refreshLiveLocation,
+    stopTracking,
+  } = useLiveLocation();
   const [, setLocation] = useLocation();
   const routeSearch = useSearch();
   const { toast } = useToast();
@@ -224,9 +278,14 @@ export default function SmartMapPage() {
 
   const [userLocation, setUserLocation] = useState<[number, number] | null>(null);
   const [usingDeviceLocation, setUsingDeviceLocation] = useState(false);
-  const [nearbyRadius, setNearbyRadius] = useState<NearbyRadius>(50);
-  const [mapCenter, setMapCenter] = useState<[number, number]>([52.3, -1.0]);
+  const [nearbyRadius, setNearbyRadius] = useState<NearbyRadius>("all");
+  const [mapCenter, setMapCenter] = useState<[number, number]>(() => getRegionMapCenter(region));
   const [flyTo, setFlyTo] = useState<[number, number] | null>(null);
+  const [placeQuery, setPlaceQuery] = useState("");
+  const [placeSearching, setPlaceSearching] = useState(false);
+  const [searchedPlace, setSearchedPlace] = useState<{ label: string; latitude: number; longitude: number } | null>(null);
+  const [placeDropdownOpen, setPlaceDropdownOpen] = useState(false);
+  const initialBoundsFitted = useRef(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [urgencyFilter, setUrgencyFilter] = useState<string>("all");
   const [isLocating, setIsLocating] = useState(false);
@@ -349,8 +408,19 @@ export default function SmartMapPage() {
   }, [liveLocation]);
 
   useEffect(() => {
-    if (liveLocationStatus !== "requesting") setIsLocating(false);
-  }, [liveLocationStatus]);
+    if (liveLocation || hasValidPublicCoordinates(user?.latitude, user?.longitude)) return;
+    setMapCenter(getRegionMapCenter(region));
+  }, [liveLocation, region, user?.latitude, user?.longitude]);
+
+  useEffect(() => {
+    if (liveLocationStatus === "requesting") return;
+    if (isLocating && liveLocationStatus === "active") {
+      toast({ title: t("map.location_found") });
+    } else if (isLocating && liveLocationError) {
+      toast({ title: t("map.location_failed"), description: liveLocationError, variant: "destructive" });
+    }
+    setIsLocating(false);
+  }, [isLocating, liveLocationError, liveLocationStatus, t, toast]);
 
   // Toolbar group open state
   const [openGroup, setOpenGroup] = useState<string | null>(null);
@@ -602,17 +672,97 @@ export default function SmartMapPage() {
   const handleLocate = useCallback(() => {
     refreshLiveLocation();
     setIsLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      pos => {
-        const loc: [number, number] = [pos.coords.latitude, pos.coords.longitude];
-        setUsingDeviceLocation(true);
-        setUserLocation(loc); setMapCenter(loc); setFlyTo(loc); setIsLocating(false);
-        toast({ title: t("map.location_found") });
-      },
-      () => { setIsLocating(false); toast({ title: t("map.location_failed"), variant: "destructive" }); },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
-  }, [refreshLiveLocation, toast]);
+    if (liveLocation) {
+      const target: [number, number] = [liveLocation.latitude, liveLocation.longitude];
+      setFlyTo(target);
+      mapRef.current?.flyTo(target, 14, { duration: 1.2 });
+    }
+  }, [liveLocation, refreshLiveLocation]);
+
+  const handleFitAllMarkers = useCallback(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const points: [number, number][] = [
+      ...farmerMarkers.map((f) => [f.latitude, f.longitude] as [number, number]),
+      ...(marketData?.markers ?? []).map((m) => [m.latitude, m.longitude] as [number, number]),
+      ...validLocalNeeds.map((n) => [n.latitude, n.longitude] as [number, number]),
+      ...(showLandLayer ? mapLandListings.map((l) => [l.latitude, l.longitude] as [number, number]) : []),
+    ];
+    if (userLocation) points.push(userLocation);
+    if (points.length === 0) return;
+    if (points.length === 1) {
+      map.flyTo(points[0], 11, { duration: 1.0 });
+      return;
+    }
+    map.fitBounds(L.latLngBounds(points), { animate: true, duration: 0.8, padding: [48, 48], maxZoom: 12 });
+  }, [farmerMarkers, mapLandListings, marketData?.markers, showLandLayer, userLocation, validLocalNeeds]);
+
+  useEffect(() => {
+    if (initialBoundsFitted.current) return;
+    if (liveLocation || hasValidPublicCoordinates(user?.latitude, user?.longitude)) {
+      initialBoundsFitted.current = true;
+      return;
+    }
+    const points: [number, number][] = [
+      ...farmerMarkers.map((f) => [f.latitude, f.longitude] as [number, number]),
+      ...(marketData?.markers ?? []).map((m) => [m.latitude, m.longitude] as [number, number]),
+    ];
+    if (points.length === 0 || !mapRef.current) return;
+    initialBoundsFitted.current = true;
+    if (points.length === 1) {
+      mapRef.current.setView(points[0], 10, { animate: false });
+      setMapCenter(points[0]);
+    } else {
+      mapRef.current.fitBounds(L.latLngBounds(points), { animate: false, padding: [48, 48], maxZoom: 11 });
+    }
+  }, [farmerMarkers, liveLocation, marketData?.markers, user?.latitude, user?.longitude]);
+
+  const handlePlaceSearch = useCallback(async (queryText?: string) => {
+    const q = (queryText ?? placeQuery).trim();
+    if (q.length < 2) return;
+    setPlaceSearching(true);
+    setPlaceDropdownOpen(false);
+    try {
+      const response = await fetch(`/api/location/search?q=${encodeURIComponent(q)}`);
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        toast({
+          title: "Place not found",
+          description: body.error || "Check the spelling or try a city and country.",
+          variant: "destructive",
+        });
+        return;
+      }
+      const result = await response.json() as { label: string; latitude: number; longitude: number };
+      setSearchedPlace(result);
+      const target: [number, number] = [result.latitude, result.longitude];
+      setMapCenter(target);
+      setFlyTo(target);
+      mapRef.current?.flyTo(target, 13, { duration: 1.2 });
+    } catch {
+      toast({
+        title: "Search unavailable",
+        description: "Could not look up that location right now.",
+        variant: "destructive",
+      });
+    } finally {
+      setPlaceSearching(false);
+    }
+  }, [placeQuery, toast]);
+
+  const quickSearchMatches = useMemo(() => {
+    const q = placeQuery.trim().toLowerCase();
+    if (q.length < 1) return [];
+    const sellerHits = farmerMarkers
+      .filter((f) => f.name.toLowerCase().includes(q) || f.location.toLowerCase().includes(q) || f.products.some((p) => p.toLowerCase().includes(q)))
+      .slice(0, 4)
+      .map((f) => ({ kind: "seller" as const, id: f.id, title: f.name, subtitle: `${f.location} · ${f.productCount} products`, lat: f.latitude, lng: f.longitude }));
+    const regionHits = marketplaceRegions
+      .filter((r) => r.latitude != null && r.longitude != null && (r.name.toLowerCase().includes(q) || r.countryCode.toLowerCase().includes(q)))
+      .slice(0, 3)
+      .map((r) => ({ kind: "region" as const, id: r.id, title: r.name, subtitle: `Marketplace region (${r.countryCode})`, lat: r.latitude!, lng: r.longitude! }));
+    return [...sellerHits, ...regionHits];
+  }, [farmerMarkers, marketplaceRegions, placeQuery]);
 
   const handleDrawPoint = useCallback((latlng: [number, number]) => setDrawnPoints(prev => [...prev, latlng]), []);
   const handleUndoPoint = useCallback(() => setDrawnPoints(prev => prev.slice(0, -1)), []);
@@ -779,16 +929,40 @@ export default function SmartMapPage() {
           )}
         </div>
 
-        {/* Locate */}
+        {/* Locate / Live GPS */}
         <button
           onClick={handleLocate}
           disabled={isLocating}
-          className="flex-shrink-0 flex items-center gap-2 px-3 py-2 lg:px-4 lg:py-2.5 rounded-xl text-xs lg:text-sm whitespace-nowrap border-2 border-blue-400 bg-blue-50 text-blue-800 hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-200 dark:border-blue-700 font-black transition-all shadow-xs"
+          className={`flex-shrink-0 flex items-center gap-2 px-3 py-2 lg:px-4 lg:py-2.5 rounded-xl text-xs lg:text-sm whitespace-nowrap border-2 font-black transition-all shadow-xs ${
+            isTracking && usingDeviceLocation
+              ? "border-blue-600 bg-blue-600 text-white hover:bg-blue-700"
+              : "border-blue-400 bg-blue-50 text-blue-800 hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-200 dark:border-blue-700"
+          }`}
           data-testid="btn-locate"
+          title={isTracking ? "Live GPS tracking active — click to center on your exact location" : "Track your exact current location"}
         >
-          {isLocating ? <RefreshCw className="h-4.5 w-4.5 animate-spin" /> : <Crosshair className="h-4.5 w-4.5 stroke-[2.2]" />}
-          <span>{t('map.my_location')}</span>
+          {isLocating ? (
+            <RefreshCw className="h-4.5 w-4.5 animate-spin" />
+          ) : (
+            <Crosshair className="h-4.5 w-4.5 stroke-[2.2]" />
+          )}
+          <span>{isTracking && usingDeviceLocation ? "Live GPS" : t('map.my_location')}</span>
+          {usingDeviceLocation && liveLocation?.accuracyMeters != null && (
+            <span className="rounded-md bg-white/20 px-1.5 py-0.5 text-[10px] font-bold">
+              ±{Math.round(liveLocation.accuracyMeters)}m
+            </span>
+          )}
         </button>
+        {isTracking && (
+          <button
+            onClick={stopTracking}
+            className="flex-shrink-0 rounded-xl border-2 border-border/80 bg-background px-2.5 py-2 text-xs font-bold text-muted-foreground hover:bg-muted"
+            title="Pause live GPS tracking"
+            data-testid="btn-stop-tracking"
+          >
+            Pause GPS
+          </button>
+        )}
 
         <Select
           value={String(nearbyRadius)}
@@ -842,8 +1016,101 @@ export default function SmartMapPage() {
 
         {/* MAP */}
         <div className="flex-1 relative" style={{ cursor: drawMode !== "none" ? "crosshair" : "grab" }}>
+          {/* Google-Maps-style floating place & seller search bar */}
+          <div className="absolute left-3 top-3 z-[1001] w-[min(calc(100%-5.5rem),360px)]">
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void handlePlaceSearch();
+              }}
+              className="flex items-center gap-1.5 rounded-2xl border-2 border-border/80 bg-background/95 px-3 py-1.5 shadow-xl backdrop-blur-md"
+            >
+              <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <input
+                type="text"
+                value={placeQuery}
+                onFocus={() => setPlaceDropdownOpen(true)}
+                onChange={(event) => {
+                  setPlaceQuery(event.target.value);
+                  setPlaceDropdownOpen(true);
+                }}
+                placeholder="Search city, address, farmer, or region..."
+                className="w-full bg-transparent text-xs sm:text-sm font-semibold text-foreground outline-none placeholder:text-muted-foreground"
+                data-testid="input-map-place-search"
+              />
+              {placeQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlaceQuery("");
+                    setSearchedPlace(null);
+                    setPlaceDropdownOpen(false);
+                  }}
+                  className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  aria-label="Clear search"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={placeSearching || placeQuery.trim().length < 2}
+                className="rounded-xl bg-primary px-2.5 py-1 text-xs font-black text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                data-testid="btn-map-place-search"
+              >
+                {placeSearching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Go"}
+              </button>
+            </form>
+            {placeDropdownOpen && placeQuery.trim().length >= 1 && (
+              <div className="mt-1.5 overflow-hidden rounded-2xl border-2 border-border/80 bg-background/98 shadow-2xl backdrop-blur-md">
+                {quickSearchMatches.map((item) => (
+                  <button
+                    key={`${item.kind}-${item.id}`}
+                    type="button"
+                    onClick={() => {
+                      setPlaceQuery(item.title);
+                      setPlaceDropdownOpen(false);
+                      const target: [number, number] = [item.lat, item.lng];
+                      setFlyTo(target);
+                      setMapCenter(target);
+                      mapRef.current?.flyTo(target, item.kind === "seller" ? 13 : 10, { duration: 1.2 });
+                      if (item.kind === "seller") {
+                        setExpandedFarmer(item.id);
+                        setRightPanel("farmers");
+                      } else {
+                        setMarketFilters((prev) => ({ ...prev, regionId: item.id }));
+                        setRightPanel("marketplace");
+                      }
+                    }}
+                    className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs hover:bg-muted"
+                  >
+                    {item.kind === "seller" ? (
+                      <Store className="h-4 w-4 shrink-0 text-emerald-600" />
+                    ) : (
+                      <Globe2 className="h-4 w-4 shrink-0 text-blue-600" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-bold text-foreground">{item.title}</div>
+                      <div className="truncate text-[11px] text-muted-foreground">{item.subtitle}</div>
+                    </div>
+                  </button>
+                ))}
+                {placeQuery.trim().length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => void handlePlaceSearch()}
+                    className="flex w-full items-center gap-2.5 border-t border-border/60 px-3 py-2 text-left text-xs font-bold text-primary hover:bg-muted"
+                  >
+                    <MapPin className="h-4 w-4 shrink-0" />
+                    <span className="truncate">Find place on map: "{placeQuery.trim()}"</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
           {user && !hasSavedProfileLocation && !usingDeviceLocation && (
-            <div className="absolute left-1/2 top-4 z-[1001] w-[min(94%,480px)] -translate-x-1/2 rounded-2xl border-2 border-amber-400 bg-background/95 p-4 shadow-2xl backdrop-blur-md" data-testid="map-profile-location-prompt">
+            <div className="absolute left-1/2 top-16 z-[1001] w-[min(94%,480px)] -translate-x-1/2 rounded-2xl border-2 border-amber-400 bg-background/95 p-4 shadow-2xl backdrop-blur-md" data-testid="map-profile-location-prompt">
               <div className="flex items-start gap-3">
                 <AlertTriangle className="mt-0.5 h-6 w-6 shrink-0 text-amber-600 dark:text-amber-400" />
                 <div className="min-w-0 flex-1">
@@ -859,22 +1126,69 @@ export default function SmartMapPage() {
               </div>
             </div>
           )}
-          <MapContainer center={[52.3, -1.0]} zoom={7} style={{ width: "100%", height: "100%" }} zoomControl={false} ref={mapRef as any} doubleClickZoom={false}>
+          <MapContainer center={mapCenter} zoom={7} style={{ width: "100%", height: "100%" }} zoomControl={false} ref={mapRef as any} doubleClickZoom={false}>
             <TileLayer key={activeLayer} url={TILE_LAYERS[activeLayer].url} attribution={TILE_LAYERS[activeLayer].attribution} referrerPolicy={MAP_TILE_REFERRER_POLICY} maxZoom={19} />
+            {activeLayer === "hybrid" && (
+              <TileLayer key="hybrid-labels" url={HYBRID_LABELS_URL} attribution="© Esri" maxZoom={19} />
+            )}
             <InvalidateSizeOnMount />
             <DrawController mode={drawMode} onPoint={handleDrawPoint} onUndo={handleUndoPoint} />
             <FlyToLocation location={flyTo} />
+            <RegionCenterController regionCode={region.code} center={getRegionMapCenter(region)} preserveCurrentLocation={Boolean(liveLocation || hasValidPublicCoordinates(user?.latitude, user?.longitude) || searchedPlace)} />
             <MapCenterTracker onChange={setMapCenter} />
 
             <div className="leaflet-top leaflet-right" style={{ zIndex: 1000 }}>
               <div className="leaflet-control flex flex-col gap-1.5 mr-3 mt-3">
-                <button onClick={() => mapRef.current?.zoomIn()} className="w-10 h-10 bg-background border-2 border-border/80 rounded-xl shadow-md flex items-center justify-center hover:bg-muted font-black"><ZoomIn className="h-5 w-5" /></button>
-                <button onClick={() => mapRef.current?.zoomOut()} className="w-10 h-10 bg-background border-2 border-border/80 rounded-xl shadow-md flex items-center justify-center hover:bg-muted font-black"><ZoomOut className="h-5 w-5" /></button>
+                <button onClick={() => mapRef.current?.zoomIn()} title="Zoom in" className="w-10 h-10 bg-background border-2 border-border/80 rounded-xl shadow-md flex items-center justify-center hover:bg-muted font-black"><ZoomIn className="h-5 w-5" /></button>
+                <button onClick={() => mapRef.current?.zoomOut()} title="Zoom out" className="w-10 h-10 bg-background border-2 border-border/80 rounded-xl shadow-md flex items-center justify-center hover:bg-muted font-black"><ZoomOut className="h-5 w-5" /></button>
+                <button onClick={handleLocate} title="Center on my exact location" className={`w-10 h-10 border-2 rounded-xl shadow-md flex items-center justify-center font-black transition-colors ${usingDeviceLocation ? "bg-blue-600 text-white border-blue-600 hover:bg-blue-700" : "bg-background border-border/80 hover:bg-muted"}`}><Crosshair className="h-5 w-5" /></button>
+                <button onClick={handleFitAllMarkers} title="Fit all sellers & listings" data-testid="btn-fit-all" className="w-10 h-10 bg-background border-2 border-border/80 rounded-xl shadow-md flex items-center justify-center hover:bg-muted font-black"><Maximize2 className="h-4.5 w-4.5" /></button>
               </div>
             </div>
 
+            {userLocation && liveLocation?.accuracyMeters != null && liveLocation.accuracyMeters < 5000 && (
+              <Circle
+                center={userLocation}
+                radius={liveLocation.accuracyMeters}
+                pathOptions={{ color: "#2563eb", fillColor: "#3b82f6", fillOpacity: 0.14, weight: 1.5 }}
+              />
+            )}
             {userLocation && (
-              <Marker position={userLocation} icon={userIcon}><Popup><strong>Your location</strong><div>{currentLocationLabel}</div></Popup></Marker>
+              <Marker position={userLocation} icon={makeLiveUserIcon(liveLocation?.heading)}>
+                <Popup>
+                  <div className="space-y-1 p-0.5 text-xs">
+                    <div className="font-black text-blue-700 flex items-center gap-1.5">
+                      <Crosshair className="h-3.5 w-3.5" />
+                      {usingDeviceLocation ? "Your exact live location" : "Your saved location"}
+                    </div>
+                    <div className="font-semibold text-foreground">{currentLocationLabel}</div>
+                    <div className="text-[11px] text-muted-foreground font-mono">
+                      {userLocation[0].toFixed(5)}, {userLocation[1].toFixed(5)}
+                      {liveLocation?.accuracyMeters != null ? ` · ±${Math.round(liveLocation.accuracyMeters)}m` : ""}
+                    </div>
+                  </div>
+                </Popup>
+              </Marker>
+            )}
+            {searchedPlace && (
+              <Marker position={[searchedPlace.latitude, searchedPlace.longitude]} icon={searchedPinIcon}>
+                <Popup minWidth={210}>
+                  <div className="space-y-1.5 p-0.5 text-xs">
+                    <div className="font-black text-foreground">{searchedPlace.label}</div>
+                    <div className="text-[11px] font-mono text-muted-foreground">
+                      {searchedPlace.latitude.toFixed(5)}, {searchedPlace.longitude.toFixed(5)}
+                    </div>
+                    <a
+                      href={googleDirectionsUrl(searchedPlace.latitude, searchedPlace.longitude, userLocation)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-bold text-blue-600 hover:underline"
+                    >
+                      <Navigation className="h-3 w-3" /> Directions
+                    </a>
+                  </div>
+                </Popup>
+              </Marker>
             )}
             {nearbyRadius !== "all" && (
               <Circle center={refPoint} radius={nearbyRadius * 1000} pathOptions={{ color: "#3b82f6", fillColor: "#3b82f6", fillOpacity: 0.05, weight: 1, dashArray: "4" }} />
@@ -882,7 +1196,7 @@ export default function SmartMapPage() {
 
             {showFarmers && sortedFarmerMarkers.map(farmer => (
               <Marker key={farmer.id} position={[farmer.latitude, farmer.longitude]} icon={farmerIcon(farmer.isOnline)}>
-                <Popup minWidth={220}>
+                <Popup minWidth={240}>
                   <div className="p-1">
                     <div className="flex items-center gap-2 mb-2">
                       {farmer.avatar ? (
@@ -900,10 +1214,29 @@ export default function SmartMapPage() {
                         </div>
                       </div>
                     </div>
-                    <div className="text-xs text-gray-600 mb-2">📍 {farmer.location}</div>
-                    <div className="text-xs text-gray-600 mb-2">🛒 {farmer.productCount} products · 📦 {farmer.totalStock} units stock</div>
-                    <div className="mb-1 text-xs font-semibold text-primary">{farmer._distanceKm.toFixed(1)} km away</div>
-                    <div className="text-xs text-gray-500">{farmer.products.slice(0, 3).join(", ")}{farmer.products.length > 3 ? ` +${farmer.products.length - 3} more` : ""}</div>
+                    <div className="text-xs text-gray-600 mb-1">📍 {farmer.location}</div>
+                    <div className="text-xs text-gray-600 mb-1.5">🛒 {farmer.productCount} products · 📦 {farmer.totalStock} units stock</div>
+                    {userLocation && (
+                      <div className="mb-1.5 text-xs font-semibold text-primary">{farmer._distanceKm.toFixed(1)} km from you</div>
+                    )}
+                    <div className="text-xs text-gray-500 mb-2">{farmer.products.slice(0, 3).join(", ")}{farmer.products.length > 3 ? ` +${farmer.products.length - 3} more` : ""}</div>
+                    <div className="flex gap-1.5">
+                      <Button
+                        size="sm"
+                        className="flex-1 h-8 text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white"
+                        onClick={() => setLocation(`/seller/${farmer.id}`)}
+                      >
+                        View Store
+                      </Button>
+                      <a
+                        href={googleDirectionsUrl(farmer.latitude, farmer.longitude, userLocation)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded-md border border-blue-300 bg-blue-50 px-2.5 text-xs font-bold text-blue-700 hover:bg-blue-100"
+                      >
+                        <Navigation className="h-3 w-3" /> Directions
+                      </a>
+                    </div>
                   </div>
                 </Popup>
               </Marker>
@@ -981,31 +1314,60 @@ export default function SmartMapPage() {
                 position={[marker.latitude, marker.longitude]}
                 icon={marketplaceSellerIcon(marker.isLocal ?? true)}
               >
-                <Popup minWidth={220}>
+                <Popup minWidth={240}>
                   <div className="p-1">
                     <div className="flex items-center gap-2 mb-2">
                       <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-black shadow-sm">
                         <Store className="h-4 w-4" />
                       </div>
-                      <div>
-                        <div className="font-bold text-sm text-foreground">{marker.sellerName}</div>
+                      <div className="min-w-0">
+                        <div className="font-bold text-sm text-foreground truncate">{marker.sellerName}</div>
                         <div className="text-xs text-muted-foreground">⭐ {(marker.rating ?? 5).toFixed(1)} · Approved Seller</div>
                       </div>
                     </div>
-                    <div className="text-xs text-muted-foreground mb-1">📍 {marker.location}</div>
-                    <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mb-2">
-                      🛒 {marker.productCount} approved product{marker.productCount !== 1 ? "s" : ""}
+                    {marker.organisationName && (
+                      <div className="mb-1.5 inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-800 border border-emerald-200">
+                        <Building2 className="h-3 w-3" /> {marker.organisationName}
+                      </div>
+                    )}
+                    <div className="text-xs text-muted-foreground mb-1">
+                      📍 {marker.location}{marker.regionName && !marker.location.includes(marker.regionName) ? ` · ${marker.regionName}` : ""}
                     </div>
-                    <Button
-                      size="sm"
-                      className="w-full h-8 text-xs font-black uppercase bg-emerald-600 hover:bg-emerald-700 text-white"
-                      onClick={() => {
-                        setRightPanel("marketplace");
-                        setMarketFilters((prev) => ({ ...prev, search: marker.sellerName }));
-                      }}
-                    >
-                      View Seller Listings
-                    </Button>
+                    <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mb-1">
+                      🛒 {marker.productCount} approved product{marker.productCount !== 1 ? "s" : ""} · from {format(marker.minimumPrice, { sourceCurrency: marker.currency || "GBP" })}
+                    </div>
+                    {marker.distance != null && (
+                      <div className="text-[11px] font-semibold text-blue-700 mb-2">{marker.distance.toFixed(1)} km away</div>
+                    )}
+                    <div className="flex gap-1.5 mt-2">
+                      <Button
+                        size="sm"
+                        className="flex-1 h-8 text-xs font-black uppercase bg-emerald-600 hover:bg-emerald-700 text-white"
+                        onClick={() => {
+                          setRightPanel("marketplace");
+                          setMarketFilters((prev) => ({ ...prev, search: marker.sellerName }));
+                        }}
+                      >
+                        Listings
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8 px-2.5 text-xs font-bold"
+                        onClick={() => setLocation(`/seller/${marker.sellerId}`)}
+                      >
+                        Store
+                      </Button>
+                      <a
+                        href={googleDirectionsUrl(marker.latitude, marker.longitude, userLocation)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-8 items-center justify-center rounded-md border border-blue-300 bg-blue-50 px-2 text-blue-700 hover:bg-blue-100"
+                        title="Get Google Maps directions"
+                      >
+                        <Navigation className="h-3.5 w-3.5" />
+                      </a>
+                    </div>
                   </div>
                 </Popup>
               </Marker>

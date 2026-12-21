@@ -236,7 +236,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
     }
   };
 
-  const displayLocation = liveLocation?.label || "Coimbatore, Tamil Nadu";
+  const displayLocation = liveLocation?.label || user?.location || currentRegion.name;
 
   return (
     <header className="sticky top-0 z-50 w-full bg-white dark:bg-card border-b border-slate-200/80 dark:border-border/60 transition-colors shadow-2xs">

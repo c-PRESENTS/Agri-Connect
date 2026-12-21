@@ -17,6 +17,7 @@ import { useCurrency } from "@/contexts/currency-context";
 import { hasValidCoordinates } from "@/lib/public-map-location";
 
 const REGION_SOURCE_KEY = "agriconnect-region-source";
+const LIVE_LOCATION_STORAGE_KEY = "agriconnect-live-location-v1";
 export const LIVE_LOCATION_EVENT = "agriconnect-live-location-changed";
 
 export type LiveLocationStatus =
@@ -30,6 +31,8 @@ export interface LiveLocation {
   latitude: number;
   longitude: number;
   accuracyMeters: number | null;
+  heading: number | null;
+  speed: number | null;
   label: string;
   countryCode: string | null;
   updatedAt: string;
@@ -39,11 +42,62 @@ export interface LiveLocation {
 interface LiveLocationContextValue {
   location: LiveLocation | null;
   status: LiveLocationStatus;
+  isTracking: boolean;
   error: string | null;
   refresh(): void;
+  startTracking(): void;
+  stopTracking(): void;
 }
 
 const LiveLocationContext = createContext<LiveLocationContextValue | null>(null);
+
+function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const radius = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) ** 2;
+  return radius * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function readStoredDeviceLocation(): LiveLocation | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(LIVE_LOCATION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LiveLocation>;
+    if (!hasValidCoordinates(parsed.latitude, parsed.longitude)) return null;
+    return {
+      latitude: parsed.latitude as number,
+      longitude: parsed.longitude as number,
+      accuracyMeters: typeof parsed.accuracyMeters === "number" && Number.isFinite(parsed.accuracyMeters) ? parsed.accuracyMeters : null,
+      heading: typeof parsed.heading === "number" && Number.isFinite(parsed.heading) ? parsed.heading : null,
+      speed: typeof parsed.speed === "number" && Number.isFinite(parsed.speed) ? parsed.speed : null,
+      label: typeof parsed.label === "string" && parsed.label.trim() ? parsed.label.trim() : "Current device location",
+      countryCode: typeof parsed.countryCode === "string" && parsed.countryCode.trim() ? parsed.countryCode.trim().toUpperCase() : null,
+      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
+      source: "device",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredDeviceLocation(value: LiveLocation | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (value && value.source === "device") {
+      window.sessionStorage.setItem(LIVE_LOCATION_STORAGE_KEY, JSON.stringify(value));
+    } else {
+      window.sessionStorage.removeItem(LIVE_LOCATION_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function profileFallback(user: User | null): LiveLocation | null {
   if (
@@ -54,6 +108,8 @@ function profileFallback(user: User | null): LiveLocation | null {
     latitude: user.latitude as number,
     longitude: user.longitude as number,
     accuracyMeters: null,
+    heading: null,
+    speed: null,
     label: user.location,
     countryCode: null,
     updatedAt: user.updatedAt?.toString() ?? new Date().toISOString(),
@@ -61,7 +117,10 @@ function profileFallback(user: User | null): LiveLocation | null {
   };
 }
 
-function normalizeServerLocation(value: unknown): LiveLocation | null {
+function normalizeServerLocation(
+  value: unknown,
+  extras?: { heading?: number | null; speed?: number | null },
+): LiveLocation | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as Record<string, unknown>;
   if (!hasValidCoordinates(candidate.latitude, candidate.longitude)) return null;
@@ -76,6 +135,8 @@ function normalizeServerLocation(value: unknown): LiveLocation | null {
     latitude: candidate.latitude as number,
     longitude: candidate.longitude as number,
     accuracyMeters,
+    heading: extras?.heading ?? null,
+    speed: extras?.speed ?? null,
     label: typeof candidate.label === "string" && candidate.label.trim()
       ? candidate.label.trim()
       : "Current device location",
@@ -89,37 +150,26 @@ function normalizeServerLocation(value: unknown): LiveLocation | null {
   };
 }
 
-function movementKm(first: LiveLocation | null, latitude: number, longitude: number): number {
-  if (!first) return Number.POSITIVE_INFINITY;
-  const radius = 6371;
-  const latitudeDelta = (latitude - first.latitude) * Math.PI / 180;
-  const longitudeDelta = (longitude - first.longitude) * Math.PI / 180;
-  const value = Math.sin(latitudeDelta / 2) ** 2
-    + Math.cos(first.latitude * Math.PI / 180)
-    * Math.cos(latitude * Math.PI / 180)
-    * Math.sin(longitudeDelta / 2) ** 2;
-  return radius * 2 * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value));
-}
-
 export function LiveLocationProvider({ children }: { children: ReactNode }) {
   const { user, isAuthenticated, isLoading } = useAuth();
   const { setRegion } = useCurrency();
   const queryClient = useQueryClient();
-  const [location, setLocation] = useState<LiveLocation | null>(null);
-  const [status, setStatus] = useState<LiveLocationStatus>("idle");
+  const [location, setLocation] = useState<LiveLocation | null>(() => readStoredDeviceLocation());
+  const [status, setStatus] = useState<LiveLocationStatus>(() => (readStoredDeviceLocation() ? "active" : "idle"));
+  const [isTracking, setIsTracking] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [requestVersion, setRequestVersion] = useState(0);
-  const watchIdRef = useRef<number>();
-  const latestLocationRef = useRef<LiveLocation | null>(null);
-  const lastServerSyncRef = useRef(0);
+  const lastAutoCheckRef = useRef<string | null>(null);
+  const latestLocationRef = useRef<LiveLocation | null>(location);
+  const watchIdRef = useRef<number | null>(null);
+  const lastGeocodeRef = useRef<{ lat: number; lng: number; at: number } | null>(null);
+  const lastInvalidatedRef = useRef<{ lat: number; lng: number; at: number } | null>(null);
 
-  const applyServerLocation = useCallback((serverLocation: unknown) => {
-    const next = normalizeServerLocation(serverLocation);
-    if (!next) throw new Error("Live location response contained invalid coordinates.");
+  const applyLocation = useCallback((next: LiveLocation, options?: { invalidate?: boolean }) => {
     latestLocationRef.current = next;
     setLocation(next);
     setStatus("active");
     setError(null);
+    writeStoredDeviceLocation(next);
     window.dispatchEvent(new CustomEvent(LIVE_LOCATION_EVENT, { detail: next }));
 
     if (
@@ -128,118 +178,237 @@ export function LiveLocationProvider({ children }: { children: ReactNode }) {
     ) {
       const region = regions.find((candidate) => candidate.code === next.countryCode);
       if (region) {
-        localStorage.setItem(REGION_SOURCE_KEY, "live-location");
-        setRegion(region);
+        setRegion(region, "live-location");
       }
     }
 
-    void queryClient.invalidateQueries({
-      predicate: (query) => {
-        const key = String(query.queryKey[0] ?? "");
-        return key.startsWith("/api/products") || key.startsWith("/api/local-needs");
-      },
-    });
+    const now = Date.now();
+    const lastInv = lastInvalidatedRef.current;
+    const movedEnough = !lastInv || haversineKm(lastInv.lat, lastInv.lng, next.latitude, next.longitude) >= 0.5;
+    if (options?.invalidate !== false && (movedEnough || now - (lastInv?.at ?? 0) > 60_000)) {
+      lastInvalidatedRef.current = { lat: next.latitude, lng: next.longitude, at: now };
+      void queryClient.invalidateQueries({
+        predicate: (query) => {
+          const key = String(query.queryKey[0] ?? "");
+          return key.startsWith("/api/products") ||
+            key.startsWith("/api/local-needs") ||
+            key.startsWith("/api/marketplace/search");
+        },
+      });
+    }
   }, [queryClient, setRegion]);
 
   const syncPosition = useCallback(async (position: GeolocationPosition) => {
-    const now = Date.now();
-    const { latitude, longitude, accuracy } = position.coords;
+    const { latitude, longitude, accuracy, heading, speed } = position.coords;
     if (!hasValidCoordinates(latitude, longitude)) {
       setStatus("unavailable");
       setError("The browser returned an invalid location. Please refresh and try again.");
       return;
     }
-    const moved = movementKm(latestLocationRef.current, latitude, longitude);
-    if (now - lastServerSyncRef.current < 60_000 && moved < 0.25) {
-      setStatus("active");
+
+    const validHeading = typeof heading === "number" && Number.isFinite(heading) && heading >= 0 ? heading : null;
+    const validSpeed = typeof speed === "number" && Number.isFinite(speed) && speed >= 0 ? speed : null;
+    const validAccuracy = typeof accuracy === "number" && Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : null;
+
+    const prev = latestLocationRef.current;
+    const preservedLabel = prev?.source === "device" && prev.label !== "Current device location"
+      ? prev.label
+      : "Current device location";
+    const preservedCountry = prev?.source === "device" ? prev.countryCode : null;
+
+    const localLocation: LiveLocation = {
+      latitude,
+      longitude,
+      accuracyMeters: validAccuracy,
+      heading: validHeading,
+      speed: validSpeed,
+      label: preservedLabel,
+      countryCode: preservedCountry,
+      updatedAt: new Date().toISOString(),
+      source: "device",
+    };
+    applyLocation(localLocation);
+
+    const now = Date.now();
+    const lastGeo = lastGeocodeRef.current;
+    const movedForGeocode = !lastGeo || haversineKm(lastGeo.lat, lastGeo.lng, latitude, longitude) >= 0.25;
+    const needsLabel = preservedLabel === "Current device location" || !preservedCountry;
+    if (!needsLabel && !movedForGeocode && now - (lastGeo?.at ?? 0) < 60_000) {
       return;
     }
-    lastServerSyncRef.current = now;
+    lastGeocodeRef.current = { lat: latitude, lng: longitude, at: now };
+
+    if (isAuthenticated) {
+      try {
+        const response = await apiRequest("PUT", "/api/auth/live-location", {
+          latitude,
+          longitude,
+          accuracyMeters: validAccuracy,
+        });
+        const serverLocation = normalizeServerLocation(await response.json(), {
+          heading: validHeading,
+          speed: validSpeed,
+        });
+        if (serverLocation) applyLocation(serverLocation, { invalidate: false });
+      } catch {
+        setError("Live location is active locally but could not be synchronized.");
+      }
+      return;
+    }
 
     try {
-      const response = await apiRequest("PUT", "/api/auth/live-location", {
-        latitude,
-        longitude,
-        accuracyMeters: Number.isFinite(accuracy) ? accuracy : null,
-      });
-      const serverLocation = await response.json();
-      applyServerLocation(serverLocation);
+      const response = await fetch(`/api/location/reverse?lat=${encodeURIComponent(latitude)}&lng=${encodeURIComponent(longitude)}`);
+      if (!response.ok) return;
+      const resolved = await response.json();
+      const guestLocation = normalizeServerLocation(
+        { ...resolved, latitude, longitude, accuracyMeters: validAccuracy },
+        { heading: validHeading, speed: validSpeed },
+      );
+      if (guestLocation) applyLocation(guestLocation, { invalidate: false });
     } catch {
-      const next: LiveLocation = {
-        latitude,
-        longitude,
-        accuracyMeters: Number.isFinite(accuracy) ? accuracy : null,
-        label: "Current device location",
-        countryCode: null,
-        updatedAt: new Date().toISOString(),
-        source: "device",
-      };
-      latestLocationRef.current = next;
-      setLocation(next);
-      setStatus("active");
-      setError("Live location is active locally but could not be synchronized.");
-      window.dispatchEvent(new CustomEvent(LIVE_LOCATION_EVENT, { detail: next }));
+      // Keep local coordinates active even if reverse-geocoding is temporarily unavailable
     }
-  }, [applyServerLocation]);
+  }, [applyLocation, isAuthenticated]);
 
-  useEffect(() => {
-    if (isLoading) return;
-    if (!isAuthenticated || !user) {
-      if (watchIdRef.current !== undefined) navigator.geolocation?.clearWatch(watchIdRef.current);
-      watchIdRef.current = undefined;
-      latestLocationRef.current = null;
-      setLocation(null);
-      setStatus("idle");
-      setError(null);
-      window.dispatchEvent(new CustomEvent(LIVE_LOCATION_EVENT, { detail: null }));
+  const stopWatch = useCallback(() => {
+    if (watchIdRef.current !== null && "geolocation" in navigator) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+    }
+    watchIdRef.current = null;
+    setIsTracking(false);
+  }, []);
+
+  const handleGeolocationError = useCallback((geolocationError: GeolocationPositionError) => {
+    const fallback = latestLocationRef.current?.source === "device"
+      ? latestLocationRef.current
+      : profileFallback(user);
+    if (geolocationError.code === geolocationError.PERMISSION_DENIED) {
+      stopWatch();
+      latestLocationRef.current = profileFallback(user);
+      setLocation(profileFallback(user));
+      writeStoredDeviceLocation(null);
+      setStatus("denied");
+      setError("Location permission was denied. Enable location access in your browser to track your exact position.");
+      window.dispatchEvent(new CustomEvent(LIVE_LOCATION_EVENT, { detail: profileFallback(user) }));
       return;
     }
+    latestLocationRef.current = fallback;
+    setLocation(fallback);
+    setStatus(fallback ? "active" : "unavailable");
+    setError(
+      fallback
+        ? "GPS signal temporarily weak — showing last known location."
+        : "Live location is unavailable right now. Check GPS/location settings and try again.",
+    );
+  }, [stopWatch, user]);
 
-    const fallback = profileFallback(user);
+  const beginLiveTracking = useCallback(() => {
     if (!("geolocation" in navigator)) {
+      const fallback = profileFallback(user);
       latestLocationRef.current = fallback;
       setLocation(fallback);
       setStatus("unavailable");
-      setError("This browser does not support live location. Using your saved profile location.");
+      setIsTracking(false);
+      setError("This browser does not support live GPS location.");
       window.dispatchEvent(new CustomEvent(LIVE_LOCATION_EVENT, { detail: fallback }));
       return;
     }
 
-    setStatus(latestLocationRef.current?.source === "device" ? "active" : "requesting");
+    setStatus((current) => (current === "active" ? "active" : "requesting"));
     setError(null);
-    watchIdRef.current = navigator.geolocation.watchPosition(
+
+    // Immediate high-accuracy fix for instant snap-to-location
+    navigator.geolocation.getCurrentPosition(
       (position) => void syncPosition(position),
-      (geolocationError) => {
-        latestLocationRef.current = fallback;
-        setLocation(fallback);
-        setStatus(geolocationError.code === geolocationError.PERMISSION_DENIED ? "denied" : "unavailable");
-        setError(
-          geolocationError.code === geolocationError.PERMISSION_DENIED
-            ? "Location permission was denied. Using your saved profile location."
-            : "Live location is unavailable. Using your saved profile location.",
-        );
-        window.dispatchEvent(new CustomEvent(LIVE_LOCATION_EVENT, { detail: fallback }));
-      },
-      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 30_000 },
+      handleGeolocationError,
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 10_000 },
     );
 
+    // Start continuous watchPosition for real-time Google-Maps-style tracking
+    if (watchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+    }
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (position) => void syncPosition(position),
+      handleGeolocationError,
+      { enableHighAccuracy: true, timeout: 20_000, maximumAge: 5_000 },
+    );
+    setIsTracking(true);
+  }, [handleGeolocationError, syncPosition, user]);
+
+  useEffect(() => {
     return () => {
-      if (watchIdRef.current !== undefined) navigator.geolocation.clearWatch(watchIdRef.current);
-      watchIdRef.current = undefined;
+      if (watchIdRef.current !== null && "geolocation" in navigator) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+      watchIdRef.current = null;
     };
-  }, [isAuthenticated, isLoading, requestVersion, syncPosition, user]);
+  }, []);
+
+  useEffect(() => {
+    if (isLoading) return;
+    const identityKey = isAuthenticated && user ? user.id : "guest";
+    if (lastAutoCheckRef.current === identityKey) return;
+    lastAutoCheckRef.current = identityKey;
+
+    const stored = readStoredDeviceLocation();
+    const fallback = stored ?? profileFallback(user);
+    if (!("geolocation" in navigator)) {
+      latestLocationRef.current = fallback;
+      setLocation(fallback);
+      setStatus(fallback ? "active" : "unavailable");
+      return;
+    }
+
+    if (fallback) {
+      latestLocationRef.current = fallback;
+      setLocation(fallback);
+      setStatus("active");
+      window.dispatchEvent(new CustomEvent(LIVE_LOCATION_EVENT, { detail: fallback }));
+    }
+
+    if (!navigator.permissions?.query) {
+      return;
+    }
+
+    let active = true;
+    void navigator.permissions.query({ name: "geolocation" as PermissionName }).then((permission) => {
+      if (!active) return;
+      if (permission.state === "granted") {
+        beginLiveTracking();
+      } else if (permission.state === "denied") {
+        setStatus("denied");
+        setError("Location permission was denied. Enable location access in your browser to track your exact position.");
+      }
+    }).catch(() => {
+      // Ignore Permissions API errors
+    });
+    return () => {
+      active = false;
+    };
+  }, [beginLiveTracking, isAuthenticated, isLoading, user]);
 
   const refresh = useCallback(() => {
-    lastServerSyncRef.current = 0;
-    setRequestVersion((current) => current + 1);
-  }, []);
+    beginLiveTracking();
+  }, [beginLiveTracking]);
+
+  const startTracking = useCallback(() => {
+    beginLiveTracking();
+  }, [beginLiveTracking]);
+
+  const stopTracking = useCallback(() => {
+    stopWatch();
+  }, [stopWatch]);
 
   const value = useMemo<LiveLocationContextValue>(() => ({
     location,
     status,
+    isTracking,
     error,
     refresh,
-  }), [error, location, refresh, status]);
+    startTracking,
+    stopTracking,
+  }), [error, isTracking, location, refresh, startTracking, status, stopTracking]);
 
   return <LiveLocationContext.Provider value={value}>{children}</LiveLocationContext.Provider>;
 }

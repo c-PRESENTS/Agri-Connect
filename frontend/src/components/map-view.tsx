@@ -25,6 +25,8 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { Product } from "@shared/schema";
 import { useCurrency } from "@/contexts/currency-context";
+import { useLiveLocation } from "@/contexts/live-location-context";
+import { getRegionMapCenter } from "@/lib/region-detection";
 import { FavoriteProductButton } from "@/components/favorite-product-button";
 import {
   getOpenStreetMapTileUrl,
@@ -72,9 +74,15 @@ function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: numbe
 
 export function MapView({ products, onFarmerClick, autoLocate = true, compact = false }: MapViewProps) {
   const { t } = useTranslation();
-  const { format } = useCurrency();
+  const { format, region } = useCurrency();
+  const {
+    location: liveLocation,
+    status: liveLocationStatus,
+    error: liveLocationError,
+    refresh: refreshLiveLocation,
+  } = useLiveLocation();
   const [userLocation, setUserLocation] = useState<UserLocation | null>(null);
-  const [mapCenter, setMapCenter] = useState<[number, number]>([51.7356, 0.4685]); // Chelmsford, UK default
+  const [mapCenter, setMapCenter] = useState<[number, number]>(() => getRegionMapCenter(region));
   const [zoom, setZoom] = useState(9);
   const [mapType, setMapType] = useState<'standard' | 'satellite' | 'terrain' | 'hybrid'>('standard');
   const [showTraffic, setShowTraffic] = useState(false);
@@ -89,41 +97,23 @@ export function MapView({ products, onFarmerClick, autoLocate = true, compact = 
   const [locationError, setLocationError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [dragStart, setDragStart] = useState<{ x: number; y: number; lat: number; lng: number } | null>(null);
-  const [hasAutoLocated, setHasAutoLocated] = useState(false);
   const mapContainerRef = useRef<HTMLDivElement>(null);
 
-  // Auto-detect location on component mount (only if permissions already granted)
   useEffect(() => {
-    if (autoLocate && !hasAutoLocated && "geolocation" in navigator) {
-      setHasAutoLocated(true);
-      
-      // Check if we already have permission before attempting to locate
-      if ("permissions" in navigator) {
-        navigator.permissions.query({ name: "geolocation" as PermissionName }).then((result) => {
-          if (result.state === "granted") {
-            setIsLocating(true);
-            navigator.geolocation.getCurrentPosition(
-              (position) => {
-                const { latitude, longitude } = position.coords;
-                setUserLocation({ latitude, longitude });
-                setMapCenter([latitude, longitude]);
-                setZoom(11);
-                setIsLocating(false);
-                setLocationError(null);
-              },
-              () => {
-                setIsLocating(false);
-              },
-              { enableHighAccuracy: true, timeout: 8000, maximumAge: 300000 }
-            );
-          }
-          // If not granted, don't auto-locate - user can click the button
-        }).catch(() => {
-          // Permission API not supported, skip auto-locate
-        });
-      }
-    }
-  }, [autoLocate, hasAutoLocated]);
+    if (!autoLocate || !liveLocation) return;
+    setUserLocation({ latitude: liveLocation.latitude, longitude: liveLocation.longitude });
+    setMapCenter([liveLocation.latitude, liveLocation.longitude]);
+    setZoom(11);
+  }, [autoLocate, liveLocation]);
+
+  useEffect(() => {
+    if (!liveLocation) setMapCenter(getRegionMapCenter(region));
+  }, [liveLocation, region]);
+
+  useEffect(() => {
+    setIsLocating(liveLocationStatus === "requesting");
+    setLocationError(liveLocationStatus === "requesting" ? null : liveLocationError);
+  }, [liveLocationError, liveLocationStatus]);
 
   const farmerMarkers: FarmerMarker[] = products.reduce((acc, product) => {
     if (!Number.isFinite(product.farmerLatitude) || !Number.isFinite(product.farmerLongitude)) return acc;
@@ -145,7 +135,7 @@ export function MapView({ products, onFarmerClick, autoLocate = true, compact = 
         avatar: product.farmerAvatar,
         latitude: product.farmerLatitude,
         longitude: product.farmerLongitude,
-        isOnline: Math.random() > 0.3,
+        isOnline: product.farmerIsOnline === true,
         productCount: 1,
         rating: product.farmerRating,
         products: [product.name],
@@ -183,41 +173,8 @@ export function MapView({ products, onFarmerClick, autoLocate = true, compact = 
   const handleLocateUser = useCallback(() => {
     setIsLocating(true);
     setLocationError(null);
-    
-    if (!("geolocation" in navigator)) {
-      setLocationError(t("map.geolocation_not_supported"));
-      setIsLocating(false);
-      return;
-    }
-    
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const { latitude, longitude } = position.coords;
-        setUserLocation({ latitude, longitude });
-        setMapCenter([latitude, longitude]);
-        setZoom(11);
-        setIsLocating(false);
-        setLocationError(null);
-      },
-      (error) => {
-        let message = t("map.location_get_failed");
-        switch (error.code) {
-          case error.PERMISSION_DENIED:
-            message = t("map.location_permission_denied");
-            break;
-          case error.POSITION_UNAVAILABLE:
-            message = t("map.location_unavailable");
-            break;
-          case error.TIMEOUT:
-            message = t("map.location_get_failed");
-            break;
-        }
-        setLocationError(message);
-        setIsLocating(false);
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 300000 }
-    );
-  }, []);
+    refreshLiveLocation();
+  }, [refreshLiveLocation]);
 
   const handleMarkerClick = (marker: FarmerMarker) => {
     setSelectedMarker(selectedMarker?.id === marker.id ? null : marker);

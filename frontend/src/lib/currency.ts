@@ -3,6 +3,18 @@ export const BASE_CURRENCY = "GBP";
 const digitsCache = new Map<string, number>();
 const formatterCache = new Map<string, Intl.NumberFormat>();
 
+export function resolveDisplayCurrency(
+  requestedCurrency: string,
+  sourceCurrency: string,
+  rates: Record<string, number>,
+): string {
+  const target = requestedCurrency.toUpperCase();
+  const source = sourceCurrency.toUpperCase();
+  const canConvert = Boolean(rates[target]) &&
+    (source === BASE_CURRENCY || Boolean(rates[source]));
+  return canConvert ? target : source;
+}
+
 export function currencyFractionDigits(currency: string, locale = "en-GB"): number {
   const key = `${currency}_${locale}`;
   const cached = digitsCache.get(key);
