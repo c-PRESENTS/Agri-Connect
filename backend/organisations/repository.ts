@@ -177,6 +177,67 @@ export async function hasOrganisationPermission(
   return row.override_effect === "allow" || row.is_super_admin === true || row.role_allowed === true;
 }
 
+export async function listUserOrganisationAccess(userId: string) {
+  const membershipResult = await pool.query(
+    `SELECT m.id AS membership_id,m.organisation_id,o.name AS organisation_name,
+            o.slug AS organisation_slug,r.id AS role_id,r.code AS role_code,r.name AS role_name,
+            r.is_super_admin
+       FROM organisation_memberships m
+       JOIN organisations o ON o.id=m.organisation_id
+       JOIN admin_roles r ON r.id=m.role_id
+      WHERE m.user_id=$1 AND m.status='active' AND o.status='approved' AND r.scope='organisation'
+      ORDER BY o.name`,
+    [userId],
+  );
+  const memberships = membershipResult.rows as Array<Record<string, any>>;
+  return Promise.all(memberships.map(async (membership) => {
+    const [permissionResult, overrideResult, regionResult] = await Promise.all([
+      pool.query(
+        `SELECT p.code FROM admin_role_permissions rp
+         JOIN admin_permissions p ON p.id=rp.permission_id WHERE rp.role_id=$1`,
+        [membership.role_id],
+      ),
+      pool.query(
+        `SELECT p.code,mpo.effect FROM member_permission_overrides mpo
+         JOIN admin_permissions p ON p.id=mpo.permission_id WHERE mpo.membership_id=$1`,
+        [membership.membership_id],
+      ),
+      pool.query(
+        `SELECT r.id,r.name,r.code,r.country_code AS "countryCode",r.type,r.data_version AS "dataVersion",
+                r.boundary_data->>'language' AS language,r.boundary_data->>'timezone' AS timezone,
+                r.boundary_data->>'currency' AS currency,
+                ora.can_approve_sellers AS "canApproveSellers",
+                ora.can_approve_products AS "canApproveProducts"
+         FROM organisation_region_assignments ora
+         JOIN market_regions r ON r.id=ora.region_id
+         WHERE ora.organisation_id=$1 AND ora.status='active' AND r.active=true
+           AND (ora.effective_at IS NULL OR ora.effective_at<=now())
+           AND (ora.expires_at IS NULL OR ora.expires_at>now())
+         ORDER BY r.country_code,r.name`,
+        [membership.organisation_id],
+      ),
+    ]);
+    const rolePermissions = knownPermissions(permissionResult.rows as PermissionRow[]);
+    const overrides = (overrideResult.rows as PermissionRow[])
+      .filter(
+        (item): item is PermissionRow & { code: AdminPermissionCode; effect: "allow" | "deny" } =>
+          permissionCatalog.has(item.code) && (item.effect === "allow" || item.effect === "deny"),
+      )
+      .map(({ code, effect }) => ({ code, effect }));
+    return {
+      organisation: {
+        id: membership.organisation_id,
+        name: membership.organisation_name,
+        slug: membership.organisation_slug,
+      },
+      membership: { id: membership.membership_id, status: "active" as const },
+      role: { id: membership.role_id, code: membership.role_code, name: membership.role_name },
+      permissions: resolveAdminPermissions(rolePermissions, overrides, membership.is_super_admin === true),
+      assignedRegions: regionResult.rows,
+    };
+  }));
+}
+
 export async function listPlatformPermissions(): Promise<Array<Record<string, unknown>>> {
   const result = await pool.query(
     `SELECT id, code, name, description, group_name AS "groupName", high_risk AS "highRisk"

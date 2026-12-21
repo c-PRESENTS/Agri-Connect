@@ -303,6 +303,9 @@ export function AppRoutes() {
       <Route path="/regional-organisation">
         <ProtectedRoute><RegionalOrganisationPage /></ProtectedRoute>
       </Route>
+      <Route path="/organisation/control-centre">
+        <ProtectedRoute><RegionalOrganisationPage /></ProtectedRoute>
+      </Route>
       <Route path="/organisation/apply">
         <ProtectedRoute><OrganisationApplicationPage /></ProtectedRoute>
       </Route>

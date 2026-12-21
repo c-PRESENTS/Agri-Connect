@@ -306,8 +306,8 @@ export class RegionalMarketplaceRepository {
     return result.rows;
   }
 
-  async getAssignmentForReview(id: string): Promise<{ id: string; organisationId: string | null; regionId: string } | null> {
-    const result = await pool.query("SELECT id,organisation_id AS \"organisationId\",region_id AS \"regionId\" FROM seller_region_assignments WHERE id=$1", [id]);
+  async getAssignmentForReview(id: string): Promise<{ id: string; organisationId: string | null; regionId: string; status: string } | null> {
+    const result = await pool.query("SELECT id,organisation_id AS \"organisationId\",region_id AS \"regionId\",status FROM seller_region_assignments WHERE id=$1", [id]);
     return result.rows[0] ?? null;
   }
 
@@ -324,7 +324,7 @@ export class RegionalMarketplaceRepository {
     return Boolean(result.rows[0]);
   }
 
-  async reviewAssignment(id: string, reviewerId: string, input: Record<string, any>): Promise<Record<string, unknown> | null> {
+  async reviewAssignment(id: string, reviewerId: string, input: Record<string, any>, organisationId?: string): Promise<Record<string, unknown> | null> {
     const enabled = input.status === "active";
     const result = await pool.query(
       `UPDATE seller_region_assignments SET
@@ -332,10 +332,21 @@ export class RegionalMarketplaceRepository {
          approved_at=CASE WHEN $2='active' THEN now() ELSE approved_at END,
          effective_at=CASE WHEN $2='active' THEN now() ELSE effective_at END,
          expires_at=$6,reason=$7,updated_at=now()
-       WHERE id=$1
+        WHERE id=$1
+          AND ($8::varchar IS NULL OR (
+            organisation_id=$8
+            AND EXISTS (
+              SELECT 1 FROM organisation_region_assignments ora
+              JOIN organisations o ON o.id=ora.organisation_id
+              WHERE ora.organisation_id=$8 AND ora.region_id=seller_region_assignments.region_id
+                AND ora.status='active' AND ora.can_approve_sellers=true AND o.status='approved'
+                AND (ora.effective_at IS NULL OR ora.effective_at<=now())
+                AND (ora.expires_at IS NULL OR ora.expires_at>now())
+            )
+          ))
        RETURNING id,seller_id AS "sellerId",organisation_id AS "organisationId",region_id AS "regionId",status,
                  can_publish AS "canPublish",can_fulfil AS "canFulfil",approved_at AS "approvedAt",expires_at AS "expiresAt",reason`,
-      [id, input.status, enabled && input.canPublish, enabled && input.canFulfil, reviewerId, input.expiresAt ? new Date(input.expiresAt) : null, input.reason],
+      [id, input.status, enabled && input.canPublish, enabled && input.canFulfil, reviewerId, input.expiresAt ? new Date(input.expiresAt) : null, input.reason, organisationId ?? null],
     );
     return result.rows[0] ?? null;
   }

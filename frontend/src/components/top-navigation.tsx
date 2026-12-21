@@ -44,6 +44,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useLiveLocation } from "@/contexts/live-location-context";
 import { useAdminAccess } from "@/hooks/use-admin-access";
+import { useActiveOrganisation } from "@/hooks/use-active-organisation";
 import { useTheme } from "@/lib/theme-provider";
 import { useCurrency } from "@/contexts/currency-context";
 import { regions } from "@/lib/categories";
@@ -119,10 +120,12 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
   const { region: currentRegion, setRegion } = useCurrency();
   const { user, isAuthenticated, logout, switchAccountMode } = useAuth();
   const adminAccess = useAdminAccess(isAuthenticated);
+  const organisationAccess = useActiveOrganisation(isAuthenticated);
 
   // The organisation repository is authoritative. Email domains and ordinary
   // marketplace roles must never make the protected portal appear available.
-  const canAccessOrgPortal = Boolean(isAuthenticated && adminAccess.data?.hasAccess);
+  const canAccessOrgPortal = Boolean(isAuthenticated && (adminAccess.data?.hasAccess || organisationAccess.organisations.length > 0));
+  const organisationPortalPath = adminAccess.data?.hasAccess ? "/admin/control-centre" : "/organisation/control-centre";
 
   const userDisplayName = user
     ? user.name?.trim() ||
@@ -527,7 +530,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
           ) : canAccessOrgPortal ? (
             <Button
               size="sm"
-              onClick={() => setLocation("/admin/control-centre")}
+              onClick={() => setLocation(organisationPortalPath)}
               className="h-10 w-10 rounded-xl bg-gradient-to-r from-lime-400 to-emerald-600 p-0 text-emerald-950 shadow-sm hover:from-lime-300 hover:to-emerald-500"
               title="Open Organisation Portal & Control Centre"
               aria-label="Open Organisation Portal & Control Centre"

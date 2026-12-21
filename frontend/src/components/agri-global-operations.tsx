@@ -45,14 +45,11 @@ import {
   Send,
   Share2,
   ShieldAlert,
-  ShieldCheck,
   Sliders,
   SlidersHorizontal,
   Sparkles,
   Store,
   Tag,
-  ToggleLeft,
-  ToggleRight,
   TrendingUp,
   Truck,
   User,
@@ -89,7 +86,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
@@ -114,7 +110,6 @@ export type GlobalOperationalSetting = {
   organisationName?: string;
   settingKey: string;
   value: Record<string, unknown>;
-  version: number;
   updatedAt: string;
 };
 
@@ -231,6 +226,17 @@ export function AgriGlobalOperations({
   const organisations = useMemo(() => organisationsData?.organisations ?? [], [organisationsData]);
   const regions = useMemo(() => mapData?.regions ?? [], [mapData]);
   const operationalSettings = useMemo(() => mapData?.operationalSettings ?? [], [mapData]);
+  const mapBounds = useMemo(() => {
+    const latitudeValues = regions.flatMap((region) => region.latitude == null ? [] : [region.latitude]);
+    const longitudeValues = regions.flatMap((region) => region.longitude == null ? [] : [region.longitude]);
+    const minLat = latitudeValues.length ? Math.min(...latitudeValues) : -90;
+    const maxLat = latitudeValues.length ? Math.max(...latitudeValues) : 90;
+    const minLng = longitudeValues.length ? Math.min(...longitudeValues) : -180;
+    const maxLng = longitudeValues.length ? Math.max(...longitudeValues) : 180;
+    const latPadding = Math.max(1, (maxLat - minLat) * 0.1);
+    const lngPadding = Math.max(1, (maxLng - minLng) * 0.1);
+    return { minLat: minLat - latPadding, maxLat: maxLat + latPadding, minLng: minLng - lngPadding, maxLng: maxLng + lngPadding };
+  }, [regions]);
 
   // Set default organisation if not selected
   const activeOrganisation = organisationId || organisations[0]?.id || "";
@@ -259,14 +265,7 @@ export function AgriGlobalOperations({
     },
   });
 
-  const canManage = permissions.includes("settings.manage") || permissions.includes("dashboard.view");
-
-  const circuitBreakers = [
-    { key: "trading_engine_enabled", label: "Marketplace Trading", description: "Live order matching engine" },
-    { key: "vat_engine_active", label: "Cross-Border VAT Engine", description: "Reverse-charge automation" },
-    { key: "ai_matchmaker_active", label: "AI Autonomous Matchmaker", description: "Intelligent harvest dispatch" },
-    { key: "escrow_auto_settlement", label: "Escrow Auto-Settlement", description: "Automated settlement processing" },
-  ];
+  const canManage = permissions.includes("settings.manage");
 
   if (isLoading) {
     return (
@@ -301,10 +300,10 @@ export function AgriGlobalOperations({
             <span>Global Operations</span>
           </div>
           <h1 className="mt-1 text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">
-            Global Control Centre & Trade Lanes
+            Global Marketplace Coverage
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Monitor sovereign market zones, configure high-security multi-currency fx corridors, adjust regional freight rules, and govern cross-border compliance.
+            Review database-backed country and region activity, provider capability, and audited organization settings.
           </p>
         </div>
 
@@ -325,9 +324,9 @@ export function AgriGlobalOperations({
       {/* Top 6 KPI Metric Cards */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <StatCard
-          title="Global Volume"
+          title="GBP Order Value"
           value={formatCurrency(mapData?.totals.revenue ?? 0, mapData?.currency)}
-          subtitle="All trade lanes"
+          subtitle="Selected regions; GBP orders only"
           icon={DollarSign}
           iconBg="bg-emerald-50"
           iconColor="text-[#078c52]"
@@ -335,15 +334,15 @@ export function AgriGlobalOperations({
         <StatCard
           title="Total Orders"
           value={(mapData?.totals.orders ?? 0).toLocaleString()}
-          subtitle="Executed trade contracts"
+          subtitle="Orders with items in selected regions"
           icon={PackageCheck}
           iconBg="bg-slate-100"
           iconColor="text-slate-700"
         />
         <StatCard
-          title="Active Hubs"
+          title="Market Regions"
           value={regions.length.toLocaleString()}
-          subtitle="Sovereign market zones"
+          subtitle="Configured database regions"
           icon={Globe2}
           iconBg="bg-blue-50"
           iconColor="text-blue-600"
@@ -351,15 +350,15 @@ export function AgriGlobalOperations({
         <StatCard
           title="Regional Sellers"
           value={(mapData?.totals.sellers ?? 0).toLocaleString()}
-          subtitle="Verified farm enterprises"
+          subtitle="Active publish assignments"
           icon={Users}
           iconBg="bg-amber-50"
           iconColor="text-amber-600"
         />
         <StatCard
-          title="Listed Products"
+          title="Public Products"
           value={(mapData?.totals.products ?? 0).toLocaleString()}
-          subtitle="Active commodities"
+          subtitle="Approved, visible listings"
           icon={Store}
           iconBg="bg-teal-50"
           iconColor="text-teal-600"
@@ -367,7 +366,7 @@ export function AgriGlobalOperations({
         <StatCard
           title="Active Overrides"
           value={operationalSettings.length.toLocaleString()}
-          subtitle="Audited rule overrides"
+          subtitle="Saved organization settings"
           icon={SlidersHorizontal}
           iconBg="bg-purple-50"
           iconColor="text-purple-600"
@@ -447,16 +446,16 @@ export function AgriGlobalOperations({
               </div>
               <div>
                 <CardTitle className="text-sm font-black text-slate-900">
-                  Regional Operations Telemetry & Geo-Distribution
+                  Regional Activity & Geo-Distribution
                 </CardTitle>
                 <p className="text-[11px] text-slate-500">
-                  Geo-referenced market hubs and freight trade corridors recorded in the platform database.
+                  Region coordinates and current seller/listing counts from the platform database.
                 </p>
               </div>
             </div>
 
             <Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-emerald-800 text-[10px] font-bold">
-              {regions.length} Sovereign Zones Active
+              {regions.length} Active Regions
             </Badge>
           </div>
         </CardHeader>
@@ -469,18 +468,11 @@ export function AgriGlobalOperations({
 
             {/* Region Markers */}
             {regions.map((marker) => {
-              // Convert lat/long to relative percentage coordinates inside container
-              // UK bounds: Lat ~50 to ~58.5, Lng ~-6 to ~2
-              const minLat = 50.0;
-              const maxLat = 58.5;
-              const minLng = -6.0;
-              const maxLng = 2.0;
-
               const topPercent = marker.latitude != null
-                ? Math.min(90, Math.max(10, ((maxLat - marker.latitude) / (maxLat - minLat)) * 80 + 10))
+                ? Math.min(90, Math.max(10, ((mapBounds.maxLat - marker.latitude) / (mapBounds.maxLat - mapBounds.minLat)) * 80 + 10))
                 : 50;
               const leftPercent = marker.longitude != null
-                ? Math.min(90, Math.max(10, ((marker.longitude - minLng) / (maxLng - minLng)) * 80 + 10))
+                ? Math.min(90, Math.max(10, ((marker.longitude - mapBounds.minLng) / (mapBounds.maxLng - mapBounds.minLng)) * 80 + 10))
                 : 50;
 
               const isSelected = selectedHub?.id === marker.id || selectedRegionId === marker.id;
@@ -592,7 +584,7 @@ export function AgriGlobalOperations({
       {/* Operational Overrides & Platform Switches Section */}
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Currency & Freight Overrides Form (2 Columns) */}
-        <Card className="border border-emerald-950/10 bg-white shadow-sm lg:col-span-2">
+        <Card className="border border-emerald-950/10 bg-white shadow-sm lg:col-span-3">
           <CardHeader className="border-b border-slate-100 bg-slate-50/70 p-4">
             <div className="flex items-center gap-2">
               <SlidersHorizontal className="h-4 w-4 text-emerald-700" />
@@ -700,6 +692,7 @@ export function AgriGlobalOperations({
             <div className="flex flex-wrap gap-2.5 pt-2">
               <Button
                 disabled={
+                  !canManage ||
                   !activeOrganisation ||
                   !auditReason ||
                   !/^[A-Z]{3}$/.test(sourceCurrency) ||
@@ -729,6 +722,7 @@ export function AgriGlobalOperations({
               <Button
                 variant="outline"
                 disabled={
+                  !canManage ||
                   !activeOrganisation ||
                   !auditReason ||
                   (shippingFee !== "" && (!Number.isInteger(Number(shippingFee)) || Number(shippingFee) < 0)) ||
@@ -754,51 +748,6 @@ export function AgriGlobalOperations({
           </CardContent>
         </Card>
 
-        {/* Global Master Circuit Breakers (1 Column) */}
-        <Card className="border border-emerald-950/10 bg-white shadow-sm">
-          <CardHeader className="border-b border-slate-100 bg-slate-50/70 p-4">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-emerald-700" />
-              <CardTitle className="text-sm font-black text-slate-900">
-                Platform Circuit Breakers
-              </CardTitle>
-            </div>
-            <p className="text-[11px] text-slate-500">
-              Immediate platform-wide security and trade controls.
-            </p>
-          </CardHeader>
-
-          <CardContent className="p-4 space-y-4 text-xs">
-            {circuitBreakers.map((breaker) => {
-              const setting = operationalSettings.find((item) => item.settingKey === breaker.key);
-              const enabled = setting?.value?.enabled === true;
-              return (
-                <div key={breaker.key} className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <div>
-                    <p className="font-bold text-slate-900">{breaker.label}</p>
-                    <p className="text-[10px] text-slate-500">{breaker.description}</p>
-                  </div>
-                  <Switch
-                    checked={enabled}
-                    disabled={!canManage || !activeOrganisation || !auditReason || saveSettingMutation.isPending}
-                    onCheckedChange={(checked) =>
-                      saveSettingMutation.mutate({
-                        organisationId: activeOrganisation,
-                        settingKey: breaker.key,
-                        value: { ...(setting?.value ?? {}), enabled: checked },
-                        reason: auditReason,
-                      })
-                    }
-                  />
-                </div>
-              );
-            })}
-
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-600">
-              Enter an audit justification before changing a circuit breaker. Unconfigured controls remain off.
-            </div>
-          </CardContent>
-        </Card>
       </div>
 
       {/* Active Operational Overrides Audit Table */}
@@ -816,19 +765,17 @@ export function AgriGlobalOperations({
                   <th className="px-4 py-3">Setting Key</th>
                   <th className="px-4 py-3">Organisation</th>
                   <th className="px-4 py-3">Configured Values</th>
-                  <th className="px-4 py-3">Version</th>
                   <th className="px-4 py-3 text-right">Updated At</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
                 {operationalSettings.map((setting) => (
-                  <tr key={setting.id} className="hover:bg-slate-50">
+                  <tr key={`${setting.organisationId}:${setting.settingKey}`} className="hover:bg-slate-50">
                     <td className="px-4 py-3 font-mono font-bold text-slate-900">{setting.settingKey}</td>
                     <td className="px-4 py-3">{setting.organisationName || setting.organisationId}</td>
                     <td className="px-4 py-3 font-mono text-[11px] text-slate-600 max-w-md truncate">
                       {JSON.stringify(setting.value)}
                     </td>
-                    <td className="px-4 py-3 font-bold text-emerald-800">v{setting.version}</td>
                     <td className="px-4 py-3 text-right text-[10px] text-slate-400">{timeAgo(setting.updatedAt)}</td>
                   </tr>
                 ))}

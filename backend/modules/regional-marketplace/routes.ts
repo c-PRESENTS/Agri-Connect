@@ -9,7 +9,7 @@ import {
 } from "@shared/schema";
 import { isAuthenticated } from "../../auth";
 import { requireAdminPermission } from "../../organisations/access";
-import { getPlatformAdminAccess, hasOrganisationPermission } from "../../organisations/repository";
+import { getPlatformAdminAccess, hasOrganisationPermission, listUserOrganisationAccess, recordAdminAuditEvent } from "../../organisations/repository";
 import { regionalMarketplaceRepository } from "../../repositories/regional-marketplace-repository";
 import { regionalMarketplaceService } from "../../regional-marketplace/service";
 import { marketplaceMapConfig } from "../../regional-marketplace/provider-config";
@@ -32,14 +32,22 @@ function inputError(error: unknown, res: Response): boolean {
   return true;
 }
 
-async function mayReviewAssignment(req: Request, assignmentId: string): Promise<boolean> {
+async function assignmentReviewerContext(req: Request, assignmentId: string): Promise<{ organisationId: string; membershipId: string | null; scopedOrganisationId?: string } | null> {
   const userId = req.session.userId!;
   const platform = await getPlatformAdminAccess(userId);
-  if (platform.hasAccess && platform.permissions.includes("users.approve")) return true;
+  if (platform.hasAccess && platform.permissions.includes("users.approve")) {
+    return { organisationId: platform.organisation?.id ?? "agriconnect-platform", membershipId: platform.membership?.id ?? null };
+  }
   const assignment = await regionalMarketplaceRepository.getAssignmentForReview(assignmentId);
-  if (!assignment?.organisationId) return false;
-  return (await hasOrganisationPermission(userId, assignment.organisationId, "users.approve"))
-    && (await regionalMarketplaceRepository.organisationCanApproveRegion(assignment.organisationId, assignment.regionId));
+  if (!assignment?.organisationId) return null;
+  const scope = (await listUserOrganisationAccess(userId)).find((entry) => entry.organisation.id === assignment.organisationId);
+  if (!scope?.permissions.includes("users.approve")) return null;
+  if (!await regionalMarketplaceRepository.organisationCanApproveRegion(assignment.organisationId, assignment.regionId)) return null;
+  return {
+    organisationId: assignment.organisationId,
+    scopedOrganisationId: assignment.organisationId,
+    membershipId: scope.membership.id,
+  };
 }
 
 export function registerRegionalMarketplaceRoutes(app: Express): void {
@@ -183,10 +191,28 @@ export function registerRegionalMarketplaceRoutes(app: Express): void {
   });
   app.post("/api/operator/regional-marketplace/assignments/:id/review", isAuthenticated, async (req, res) => {
     try {
-      if (!await mayReviewAssignment(req, req.params.id)) return res.status(403).json({ error: "You cannot approve sellers for this region" });
+      const reviewer = await assignmentReviewerContext(req, req.params.id);
+      if (!reviewer) return res.status(403).json({ error: "You cannot approve sellers for this region" });
       const input = regionalAssignmentReviewSchema.parse(req.body);
-      const assignment = await regionalMarketplaceRepository.reviewAssignment(req.params.id, req.session.userId!, input);
+      const previous = await regionalMarketplaceRepository.getAssignmentForReview(req.params.id);
+      const assignment = await regionalMarketplaceRepository.reviewAssignment(
+        req.params.id,
+        req.session.userId!,
+        input,
+        reviewer.scopedOrganisationId,
+      );
       if (!assignment) return res.status(404).json({ error: "Regional assignment not found" });
+      await recordAdminAuditEvent({
+        organisationId: reviewer.organisationId,
+        actorUserId: req.session.userId,
+        membershipId: reviewer.membershipId,
+        action: "admin.regional_seller_assignment_reviewed",
+        permissionCode: "users.approve",
+        targetType: "seller_region_assignment",
+        targetId: req.params.id,
+        changes: { status: { from: previous?.status ?? "unknown", to: input.status } },
+        metadata: { regionId: assignment.regionId, canPublish: input.canPublish, canFulfil: input.canFulfil },
+      });
       res.json(assignment);
     } catch (error) {
       if (!inputError(error, res)) res.status(500).json({ error: "Unable to review regional assignment" });

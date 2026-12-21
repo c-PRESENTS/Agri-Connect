@@ -60,6 +60,11 @@ import {
 } from "../../organisations/category-explorer-repository";
 import { changeAdminUserStatus } from "../../organisations/admin-user-service";
 import { recordAdminAuditEvent } from "../../organisations/repository";
+import { listUserOrganisationAccess } from "../../organisations/repository";
+import {
+  getOrganisationControlCentreOverview,
+  isAssignedOrganisationRegion,
+} from "../../organisations/organisation-control-centre-repository";
 import { authStorage } from "../../auth/storage";
 import { storage } from "../../storage";
 import {
@@ -79,6 +84,15 @@ const farmerQuerySchema = z.object({
 });
 const overviewQuerySchema = z.object({
   days: z.coerce.number().int().refine((value) => [7, 30, 90].includes(value), "Reporting window must be 7, 30, or 90 days").default(30),
+});
+const organisationDashboardQuerySchema = z.object({
+  organisationId: idSchema,
+  country: z.string().trim().length(2).optional(),
+  regionId: idSchema.optional(),
+  currency: z.string().trim().length(3).optional(),
+  language: z.string().trim().min(2).max(20).optional(),
+  timezone: z.string().trim().min(3).max(80).optional(),
+  provider: idSchema.optional(),
 });
 const categoryExplorerQuerySchema = z.object({
   category: idSchema.optional(),
@@ -173,6 +187,53 @@ function sendError(error: unknown, res: Response) {
 }
 
 export function registerOrganisationControlCentreRoutes(app: Express) {
+  app.get("/api/organisation/control-centre/access", isAuthenticated, async (req, res) => {
+    try {
+      const organisations = await listUserOrganisationAccess(req.session.userId!);
+      return res.json({
+        organisations: organisations
+          .filter((entry) => entry.permissions.includes("dashboard.view") || entry.permissions.includes("users.view"))
+          .map(({ organisation, membership, role, permissions, assignedRegions }) => ({
+            organisation,
+            membership,
+            role,
+            permissions,
+            assignedRegions,
+          })),
+      });
+    } catch (error) { return sendError(error, res); }
+  });
+
+  app.get("/api/organisation/control-centre/overview", isAuthenticated, async (req, res) => {
+    try {
+      const input = organisationDashboardQuerySchema.parse(req.query);
+      const scopes = await listUserOrganisationAccess(req.session.userId!);
+      const scope = scopes.find((entry) => entry.organisation.id === input.organisationId);
+      if (!scope) return res.status(403).json({ error: "Active organization membership is required", code: "ORGANISATION_SCOPE_REQUIRED" });
+      if (!scope.permissions.includes("dashboard.view")) {
+        return res.status(403).json({ error: "Organization dashboard permission is required", code: "ORGANISATION_PERMISSION_REQUIRED" });
+      }
+      if (input.regionId && !isAssignedOrganisationRegion(input.regionId, scope.assignedRegions as Array<{ id: string }>)) {
+        return res.status(403).json({ error: "The selected region is not assigned to this organization", code: "ORGANISATION_REGION_SCOPE_REQUIRED" });
+      }
+      if (input.country && !scope.assignedRegions.some((region: Record<string, any>) => region.countryCode === input.country!.toUpperCase())) {
+        return res.status(403).json({ error: "The selected country is not covered by this organization", code: "ORGANISATION_COUNTRY_SCOPE_REQUIRED" });
+      }
+      return res.json(await getOrganisationControlCentreOverview({
+        organisationId: scope.organisation.id,
+        assignedRegions: scope.assignedRegions,
+        filters: {
+          country: input.country?.toUpperCase(),
+          regionId: input.regionId,
+          currency: input.currency?.toUpperCase(),
+          language: input.language,
+          timezone: input.timezone,
+          provider: input.provider,
+        },
+      }));
+    } catch (error) { return sendError(error, res); }
+  });
+
   app.get("/api/admin/organisation-members", isAuthenticated, requireAdminPermission("employees.view"), requirePlatformSuperAdmin, async (_req, res) => {
     try { return res.json(await listOrganisationMembers()); }
     catch (error) { return sendError(error, res); }
