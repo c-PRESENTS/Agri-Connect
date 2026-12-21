@@ -32,9 +32,14 @@ export default function LoginPage() {
     search.get("loginContext") === "organization" ||
     safeRequestedReturnTo?.startsWith("/admin") === true ||
     safeRequestedReturnTo?.startsWith("/operator") === true;
+  const isPlatformOwnerLogin =
+    safeRequestedReturnTo?.startsWith("/admin") === true ||
+    safeRequestedReturnTo?.startsWith("/operator") === true;
   const returnTo = getLoginReturnPath(
     search,
-    isOrganizationLogin ? "/admin/control-centre" : role === "farmer" ? "/seller" : "/",
+    isOrganizationLogin
+      ? isPlatformOwnerLogin ? "/admin/control-centre" : "/regional-organisation"
+      : role === "farmer" ? "/seller" : "/",
   );
   const error = errorMessages[search.get("error") ?? ""];
   const signInUrl = `/api/auth/replit/login?returnTo=${encodeURIComponent(returnTo)}&role=${role}`;
@@ -67,21 +72,41 @@ export default function LoginPage() {
         <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-8 shadow-xl shadow-emerald-950/5">
           <span className="inline-flex rounded-xl bg-emerald-50 p-3 text-emerald-700"><LockKeyhole className="h-5 w-5" /></span>
           <h2 className="mt-5 text-3xl font-black tracking-tight">Welcome to AgriConnect</h2>
-          <p className="mt-2 text-sm leading-6 text-slate-500">One secure sign-in for buyers, sellers, students, employees and organisation owners. Access is recognised automatically from your verified email.</p>
+          <p className="mt-2 text-sm leading-6 text-slate-500">One secure Replit sign-in, with access based on your verified account and approved memberships.</p>
           {error && <p className="mt-5 rounded-xl bg-rose-50 p-3 text-sm font-semibold text-rose-700">{error}</p>}
           {isOrganizationLogin ? (
             <>
+              <h3 className="mt-5 text-lg font-black">
+                {isPlatformOwnerLogin ? "Platform owner sign-in" : "Organization account sign-in"}
+              </h3>
+              <p className="mt-1 text-sm leading-6 text-slate-500">
+                {isPlatformOwnerLogin
+                  ? "Use the configured owner’s Replit account to open the platform control centre."
+                  : "Use the Replit account linked to your approved organization membership. You will enter the organization workspace, not platform-wide administration."}
+              </p>
               <a data-testid="login-btn" href={signInUrl} className="mt-7 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#173f35] text-sm font-black text-white hover:bg-[#255c4c]">
-                Continue with Replit <ArrowRight className="h-4 w-4" />
+                {isPlatformOwnerLogin ? "Continue as platform owner" : "Continue as organization staff"}
+                <ArrowRight className="h-4 w-4" />
               </a>
+              <p className="mt-4 text-center text-xs leading-5 text-slate-500">
+                {isPlatformOwnerLogin ? "Organization staff member?" : "Platform owner?"}{" "}
+                <a
+                  className="font-bold text-emerald-800 underline"
+                  href={isPlatformOwnerLogin
+                    ? "/login?loginContext=organization&returnTo=%2Fregional-organisation"
+                    : "/login?loginContext=organization&returnTo=%2Fadmin%2Fcontrol-centre"}
+                >
+                  {isPlatformOwnerLogin ? "Use organization sign-in" : "Use platform owner sign-in"}
+                </a>
+              </p>
               {search.get("error") === "not-approved" && (
                 <a href="/organisation/apply" className="mt-4 block rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-center text-sm font-bold text-emerald-900 hover:bg-emerald-100">
                   Request organization administrator access
                 </a>
               )}
               <p className="mt-5 text-center text-xs leading-5 text-slate-500">
-                Organization access requires administrator approval.{" "}
-                <a href="/organisation/apply" className="font-bold text-emerald-800 underline">Apply for administrator access</a>
+                Organization workspace access requires an active membership.{" "}
+                <a href="/organisation/apply" className="font-bold text-emerald-800 underline">Request administrator access</a>
               </p>
             </>
           ) : (

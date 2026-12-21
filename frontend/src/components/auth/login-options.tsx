@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  Building2,
   GraduationCap,
   ShoppingBasket,
   Sprout,
@@ -29,6 +30,14 @@ const accountTypes = [
     icon: Sprout,
     role: "farmer",
     defaultReturnTo: "/seller",
+  },
+  {
+    id: "organization",
+    title: "Organization staff",
+    description: "Open your approved organization workspace.",
+    icon: Building2,
+    role: "buyer",
+    defaultReturnTo: "/regional-organisation",
   },
   {
     id: "student",
@@ -82,13 +91,13 @@ export function LoginOptionsPanel({ returnTo }: { returnTo?: string }) {
 export function OrganizationLoginLink() {
   return (
     <p className="text-center text-xs leading-5 text-slate-600">
-      Organisation staff?{" "}
+      Platform owner?{" "}
       <a
-        href="/admin/sign-in?returnTo=%2Fadmin%2Fcontrol-centre"
-        data-testid="link-organization-login"
+        href="/login?loginContext=organization&returnTo=%2Fadmin%2Fcontrol-centre"
+        data-testid="link-platform-owner-login"
         className="font-bold text-emerald-800 underline underline-offset-2 hover:text-emerald-950"
       >
-        Use the existing organisation sign-in
+        Continue to the platform control centre
       </a>
     </p>
   );
