@@ -47,6 +47,7 @@ import { useAdminAccess } from "@/hooks/use-admin-access";
 import { useTheme } from "@/lib/theme-provider";
 import { useCurrency } from "@/contexts/currency-context";
 import { regions } from "@/lib/categories";
+import { getRegionMapCenter } from "@/lib/region-detection";
 import { loadLanguageResources } from "@/i18n/index";
 import { AgriConnectLogo } from "@/components/agri-connect-logo";
 import { LoginOptionsDialog } from "@/components/auth/login-options";
@@ -135,7 +136,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
   const { toast } = useToast();
   const cartCount = cartItemCount ?? itemCount;
   const { t, i18n } = useTranslation();
-  const { location: liveLocation } = useLiveLocation();
+  const { location: liveLocation, setManualLocation } = useLiveLocation();
 
   const baseLang = i18n.language ? i18n.language.split("-")[0] : "en";
 
@@ -143,6 +144,17 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
     const langCode = await loadLanguageResources(code);
     i18n.changeLanguage(langCode);
     localStorage.setItem("agriconnect-lang", code);
+  };
+
+  const selectCountry = (selectedRegion: (typeof regions)[number]) => {
+    setRegion(selectedRegion);
+    const [latitude, longitude] = getRegionMapCenter(selectedRegion);
+    setManualLocation({
+      latitude,
+      longitude,
+      label: selectedRegion.name,
+      countryCode: selectedRegion.code,
+    });
   };
 
   const toggleSidebar = () => {
@@ -414,7 +426,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
               {regions.map((reg) => (
                 <DropdownMenuItem
                   key={reg.code}
-                  onClick={() => setRegion(reg)}
+                  onClick={() => selectCountry(reg)}
                   className={`flex items-center justify-between cursor-pointer py-2 rounded-xl text-xs sm:text-sm ${
                     currentRegion.code === reg.code ? "bg-emerald-50 text-emerald-900 font-black" : "font-bold text-slate-700 dark:text-slate-300"
                   }`}

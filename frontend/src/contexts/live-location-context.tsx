@@ -45,7 +45,11 @@ interface LiveLocationContextValue {
   isTracking: boolean;
   error: string | null;
   refresh(): void;
-  setManualLocation(location: Pick<LiveLocation, "latitude" | "longitude" | "label" | "countryCode">): void;
+  setManualLocation(location: Pick<LiveLocation, "latitude" | "longitude" | "label" | "countryCode"> & {
+    city?: string;
+    region?: string;
+    postalCode?: string | null;
+  }): void;
   startTracking(): void;
   stopTracking(): void;
 }
@@ -408,7 +412,11 @@ export function LiveLocationProvider({ children }: { children: ReactNode }) {
     stopWatch();
   }, [stopWatch]);
 
-  const setManualLocation = useCallback((selected: Pick<LiveLocation, "latitude" | "longitude" | "label" | "countryCode">) => {
+  const setManualLocation = useCallback((selected: Pick<LiveLocation, "latitude" | "longitude" | "label" | "countryCode"> & {
+    city?: string;
+    region?: string;
+    postalCode?: string | null;
+  }) => {
     if (!hasValidCoordinates(selected.latitude, selected.longitude)) return;
     stopWatch();
     const next: LiveLocation = {
@@ -423,7 +431,19 @@ export function LiveLocationProvider({ children }: { children: ReactNode }) {
     applyLocation(next);
     const countryRegion = next.countryCode && regions.find((candidate) => candidate.code === next.countryCode);
     if (countryRegion) setRegion(countryRegion, "manual");
-  }, [applyLocation, setRegion, stopWatch]);
+    if (isAuthenticated && next.countryCode) {
+      const labelParts = next.label.split(",").map((part) => part.trim()).filter(Boolean);
+      void apiRequest("PATCH", "/api/auth/profile", {
+        preferredCountryCode: next.countryCode,
+        preferredCity: selected.city ?? (countryRegion ? null : labelParts[0] ?? null),
+        preferredRegion: selected.region ?? null,
+        preferredPostalCode: selected.postalCode ?? null,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || null,
+      }).catch(() => {
+        setError("Location is active for this session, but your account preference could not be saved.");
+      });
+    }
+  }, [applyLocation, isAuthenticated, setRegion, stopWatch]);
 
   const value = useMemo<LiveLocationContextValue>(() => ({
     location,

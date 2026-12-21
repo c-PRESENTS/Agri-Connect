@@ -340,6 +340,7 @@ export default function SmartMapPage() {
     marketQuery.set("latitude", String(userLocation[0]));
     marketQuery.set("longitude", String(userLocation[1]));
   }
+  if (nearbyRadius !== "all") marketQuery.set("radiusKm", String(nearbyRadius));
   const marketResultKey = `/api/marketplace/search?${marketQuery.toString()}`;
   const { data: marketData, isLoading: isMarketLoading } = useQuery<MarketplaceResponse>({
     queryKey: [marketResultKey],
@@ -735,14 +736,14 @@ export default function SmartMapPage() {
         });
         return;
       }
-      const result = await response.json() as { label: string; latitude: number; longitude: number };
-      const reverse = await fetch(`/api/location/reverse?lat=${encodeURIComponent(result.latitude)}&lng=${encodeURIComponent(result.longitude)}`);
-      const locationDetails = reverse.ok ? await reverse.json() as { countryCode?: string | null } : {};
+      const result = await response.json() as { label: string; latitude: number; longitude: number; countryCode?: string | null };
       setManualLocation({
         latitude: result.latitude,
         longitude: result.longitude,
         label: result.label,
-        countryCode: locationDetails.countryCode ?? null,
+        countryCode: result.countryCode ?? null,
+        city: result.label.split(",")[0]?.trim(),
+        postalCode: /\d/.test(queryText ?? "") ? queryText?.trim() ?? null : null,
       });
       setSearchedPlace(result);
       const target: [number, number] = [result.latitude, result.longitude];

@@ -116,12 +116,12 @@ export class RegionalMarketplaceService {
     const enrichedProducts: EnrichedMarketplaceProduct[] = products.flatMap((product) => {
       const approved = eligibility.get(product.id);
       if (!approved || (input.quantity && product.stock < input.quantity)) return [];
-      const distance = input.latitude != null && input.longitude != null
-        ? Math.round(haversineKm({ lat: input.latitude, lng: input.longitude }, { lat: product.farmerLatitude, lng: product.farmerLongitude }) * 10) / 10
-        : product.distance;
       const hasPublicCoords = Number.isFinite(product.farmerLatitude) &&
         Number.isFinite(product.farmerLongitude) &&
         !(product.farmerLatitude === 0 && product.farmerLongitude === 0);
+      const distance = input.latitude != null && input.longitude != null && hasPublicCoords
+        ? Math.round(haversineKm({ lat: input.latitude, lng: input.longitude }, { lat: product.farmerLatitude, lng: product.farmerLongitude }) * 10) / 10
+        : undefined;
       if (!isWithinMarketplaceRadius(distance, input.radiusKm, hasPublicCoords)) return [];
       const localFulfilmentEligible = approved.canFulfil && Boolean(effectiveRegionId && effectiveRegionId === approved.regionId);
       if (input.scope === "local" && !localFulfilmentEligible) return [];

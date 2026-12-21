@@ -70,12 +70,16 @@ export function registerCatalogRoutes(app: Express): void {
         let ranked = products
           .map((product) => ({
             ...product,
-            distance: Math.round(haversineKm(
-              { lat: liveLocation.latitude, lng: liveLocation.longitude },
-              { lat: product.farmerLatitude, lng: product.farmerLongitude },
-            ) * 10) / 10,
+            distance: Number.isFinite(product.farmerLatitude) &&
+              Number.isFinite(product.farmerLongitude) &&
+              !(product.farmerLatitude === 0 && product.farmerLongitude === 0)
+              ? Math.round(haversineKm(
+                { lat: liveLocation.latitude, lng: liveLocation.longitude },
+                { lat: product.farmerLatitude, lng: product.farmerLongitude },
+              ) * 10) / 10
+              : undefined,
           }))
-          .filter((product) => !filters.distance || product.distance <= filters.distance);
+          .filter((product) => !filters.distance || (product.distance != null && product.distance <= filters.distance));
         if (!filters.sortBy || filters.sortBy === "distance") {
           ranked = ranked.sort(
             (first, second) =>

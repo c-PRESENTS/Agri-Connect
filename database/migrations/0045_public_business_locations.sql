@@ -5,6 +5,13 @@ ALTER TABLE seller_business_profiles
   ADD COLUMN IF NOT EXISTS public_latitude double precision,
   ADD COLUMN IF NOT EXISTS public_longitude double precision;
 
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS preferred_country_code varchar(2),
+  ADD COLUMN IF NOT EXISTS preferred_region text,
+  ADD COLUMN IF NOT EXISTS preferred_city text,
+  ADD COLUMN IF NOT EXISTS preferred_postal_code varchar(30),
+  ADD COLUMN IF NOT EXISTS timezone varchar(80);
+
 DO $$
 BEGIN
   IF NOT EXISTS (

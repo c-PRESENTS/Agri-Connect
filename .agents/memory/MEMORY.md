@@ -3,3 +3,4 @@
 - [Dietary plan integrity](dietary-plan-integrity.md) — Preserve strict diet/cart integrity and validate Dietary UI against its supplied reference rather than approximating it.
 - [Browser-test runtime](browser-test-runtime.md) — A working Replit preview screenshot does not mean the workspace has the browser binary needed by Playwright E2E.
 - [Organization admin access](organization-admin-access.md) — Only the single configured platform owner receives global access; approved staff remain organization-scoped.
+- [Public seller locations](public-seller-locations.md) — Marketplace maps use only seller-approved city/region business pins, never profile or residential coordinates.
