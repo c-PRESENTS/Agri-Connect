@@ -14,15 +14,16 @@ type CatalogOwnerRow = {
   last_name: string | null;
   avatar: string | null;
   profile_image_url: string | null;
-  location: string | null;
-  latitude: number | null;
-  longitude: number | null;
   rating: number | null;
   is_online: boolean | null;
   account_status: string;
   seller_enabled: boolean;
   role: string;
   publicly_verified: boolean;
+  public_location_label: string | null;
+  public_latitude: number | null;
+  public_longitude: number | null;
+  public_location_type: "business" | "farm" | "warehouse" | null;
 };
 
 function hydrateProduct(row: Record<string, any>): Product {
@@ -45,6 +46,7 @@ function hydrateProduct(row: Record<string, any>): Product {
     farmerLocation: row.seller_location ?? "",
     farmerLatitude: row.seller_latitude == null ? 0 : Number(row.seller_latitude),
     farmerLongitude: row.seller_longitude == null ? 0 : Number(row.seller_longitude),
+    farmerLocationType: row.seller_location_type ?? undefined,
     farmerRating: row.seller_rating == null ? 0 : Number(row.seller_rating),
     farmerIsOnline: row.seller_is_online === true,
     farmerIsVerified: row.seller_is_verified === true,
@@ -68,9 +70,10 @@ function hydrateProduct(row: Record<string, any>): Product {
 const SELLER_LOCATION_SELECT = `
   COALESCE(NULLIF(u.name,''), NULLIF(concat_ws(' ',u.first_name,u.last_name),''), u.email) AS seller_name,
   COALESCE(u.avatar,u.profile_image_url) AS seller_avatar,
-  u.location AS seller_location,
-  u.latitude AS seller_latitude,
-  u.longitude AS seller_longitude,
+  CASE WHEN sbp.public_location_visibility IN ('city','region') THEN sbp.public_location_label END AS seller_location,
+  CASE WHEN sbp.public_location_visibility IN ('city','region') THEN sbp.public_latitude END AS seller_latitude,
+  CASE WHEN sbp.public_location_visibility IN ('city','region') THEN sbp.public_longitude END AS seller_longitude,
+  CASE WHEN sbp.public_location_visibility IN ('city','region') THEN sbp.public_location_type END AS seller_location_type,
   u.rating AS seller_rating,
   u.is_online AS seller_is_online,
   (u.account_status='active' AND EXISTS (
@@ -123,14 +126,19 @@ export class CommerceRepository {
       await client.query("BEGIN");
       const ownerResult = (await client.query(
         `SELECT u.id,u.email,u.name,u.first_name,u.last_name,u.avatar,u.profile_image_url,
-                u.location,u.latitude,u.longitude,u.rating,u.is_online,u.account_status,
+                u.rating,u.is_online,u.account_status,
                 u.seller_enabled,u.role,
+                CASE WHEN sbp.public_location_visibility IN ('city','region') THEN sbp.public_location_label END AS public_location_label,
+                CASE WHEN sbp.public_location_visibility IN ('city','region') THEN sbp.public_latitude END AS public_latitude,
+                CASE WHEN sbp.public_location_visibility IN ('city','region') THEN sbp.public_longitude END AS public_longitude,
+                CASE WHEN sbp.public_location_visibility IN ('city','region') THEN sbp.public_location_type END AS public_location_type,
                 EXISTS (
                   SELECT 1 FROM seller_verification_cases svc
                   WHERE svc.seller_id=u.id AND svc.status='verified'
                     AND (svc.expires_at IS NULL OR svc.expires_at>now())
                 ) AS publicly_verified
-           FROM users u
+            FROM users u
+            LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
           WHERE lower(u.email)=lower($1)
           LIMIT 1`,
         [configuredCatalogOwnerEmail()],
@@ -151,9 +159,6 @@ export class CommerceRepository {
         [owner.first_name, owner.last_name].filter(Boolean).join(" ").trim() ||
         owner.email;
       const ownerAvatar = owner.avatar || owner.profile_image_url || "";
-      const ownerLocation = owner.location?.trim() || "";
-      const ownerLatitude = owner.latitude == null ? 0 : Number(owner.latitude);
-      const ownerLongitude = owner.longitude == null ? 0 : Number(owner.longitude);
       const ownerRating = owner.rating == null ? 0 : Number(owner.rating);
       const regionResult = (await client.query(
         `SELECT sra.region_id
@@ -207,9 +212,10 @@ export class CommerceRepository {
             farmerId: owner.id,
             farmerName: ownerName,
             farmerAvatar: ownerAvatar,
-            farmerLocation: ownerLocation,
-            farmerLatitude: ownerLatitude,
-            farmerLongitude: ownerLongitude,
+          farmerLocation: owner.public_location_label ?? "",
+          farmerLatitude: owner.public_latitude ?? 0,
+          farmerLongitude: owner.public_longitude ?? 0,
+          farmerLocationType: owner.public_location_type ?? undefined,
             farmerRating: ownerRating,
             farmerIsOnline: owner.is_online === true,
             farmerIsVerified: true,
@@ -275,9 +281,9 @@ export class CommerceRepository {
             ownerRegionId,
             ownerName,
             ownerAvatar,
-            ownerLocation,
-            ownerLatitude,
-            ownerLongitude,
+            owner.public_location_label ?? "",
+            owner.public_latitude ?? 0,
+            owner.public_longitude ?? 0,
             ownerRating,
             owner.is_online === true,
           ],
@@ -298,6 +304,7 @@ export class CommerceRepository {
       `SELECT p.*, ${SELLER_LOCATION_SELECT}
          FROM commerce_products p
          LEFT JOIN users u ON u.id=p.farmer_id
+         LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
         WHERE u.account_status='active'
         ORDER BY p.created_at DESC, p.id`,
     );
@@ -315,6 +322,7 @@ export class CommerceRepository {
           `SELECT p.*, ${SELLER_LOCATION_SELECT}
              FROM commerce_products p
              JOIN users u ON u.id=p.farmer_id
+             LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
             WHERE ${productPublicVisibilitySql("p", "u")}
             ORDER BY p.created_at DESC, p.id`,
         )
@@ -340,6 +348,7 @@ export class CommerceRepository {
           `SELECT p.*, ${SELLER_LOCATION_SELECT}
              FROM commerce_products p
              JOIN users u ON u.id=p.farmer_id
+             LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
             WHERE u.auth_method IS DISTINCT FROM 'catalog_seed'
               AND (u.role='farmer' OR u.seller_enabled=true)
               AND ${productPublicVisibilitySql("p", "u")}
@@ -363,6 +372,7 @@ export class CommerceRepository {
          JOIN seller_region_assignments sra ON sra.seller_id=p.farmer_id AND sra.region_id=p.region_id
          JOIN market_regions r ON r.id=p.region_id AND r.active=true
          LEFT JOIN users u ON u.id=p.farmer_id
+         LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
         WHERE sra.status='active' AND sra.can_publish=true
           AND (sra.effective_at IS NULL OR sra.effective_at<=now())
           AND (sra.expires_at IS NULL OR sra.expires_at>now())
@@ -377,6 +387,7 @@ export class CommerceRepository {
       `SELECT p.*, ${SELLER_LOCATION_SELECT}
          FROM commerce_products p
          JOIN users u ON u.id=p.farmer_id
+         LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
         WHERE p.id=$1 AND ${productPublicVisibilitySql("p", "u")}`,
       [id],
     );
@@ -388,6 +399,7 @@ export class CommerceRepository {
       `SELECT p.*, ${SELLER_LOCATION_SELECT}
          FROM commerce_products p
          LEFT JOIN users u ON u.id=p.farmer_id
+         LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
         WHERE p.id=$1`,
       [id],
     );
@@ -465,6 +477,8 @@ export class CommerceRepository {
        JOIN commerce_cart_items ci ON ci.cart_id=c.id
        JOIN commerce_products p ON p.id=ci.product_id
        LEFT JOIN users u ON u.id=p.farmer_id
+       LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
+       LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
        WHERE c.user_id=$1
        ORDER BY ci.created_at`,
       [userId],

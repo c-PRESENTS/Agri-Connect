@@ -67,6 +67,7 @@ type MarketplaceMarker = {
   regionName?: string | null;
   organisationId?: string | null;
   organisationName?: string | null;
+  locationType?: "business" | "farm" | "warehouse" | null;
   productCount: number;
   minimumPrice: number;
   currency?: string;
@@ -158,7 +159,7 @@ const IRRIGATION_ZONES = [
 
 type DrawMode = "none" | "polygon";
 type RightPanelType = "marketplace" | "farmers" | "food" | "needs" | "all" | "post" | "shapes";
-type NearbyRadius = 10 | 25 | 50 | 100 | "all";
+type NearbyRadius = 5 | 10 | 25 | 50 | 100 | 250 | 500 | "all";
 
 function InvalidateSizeOnMount() {
   const map = useMap();
@@ -258,6 +259,7 @@ export default function SmartMapPage() {
     isTracking,
     error: liveLocationError,
     refresh: refreshLiveLocation,
+    setManualLocation,
     stopTracking,
   } = useLiveLocation();
   const [, setLocation] = useLocation();
@@ -734,6 +736,14 @@ export default function SmartMapPage() {
         return;
       }
       const result = await response.json() as { label: string; latitude: number; longitude: number };
+      const reverse = await fetch(`/api/location/reverse?lat=${encodeURIComponent(result.latitude)}&lng=${encodeURIComponent(result.longitude)}`);
+      const locationDetails = reverse.ok ? await reverse.json() as { countryCode?: string | null } : {};
+      setManualLocation({
+        latitude: result.latitude,
+        longitude: result.longitude,
+        label: result.label,
+        countryCode: locationDetails.countryCode ?? null,
+      });
       setSearchedPlace(result);
       const target: [number, number] = [result.latitude, result.longitude];
       setMapCenter(target);
@@ -977,10 +987,10 @@ export default function SmartMapPage() {
             <SelectValue placeholder="Distance" />
           </SelectTrigger>
           <SelectContent className="!z-[2000] rounded-xl border-2">
-            {[10, 25, 50, 100].map((radius) => (
+            {[5, 10, 25, 50, 100, 250, 500].map((radius) => (
               <SelectItem key={radius} value={String(radius)} className="text-sm font-bold">{radius} km</SelectItem>
             ))}
-            <SelectItem value="all" className="text-sm font-bold">All</SelectItem>
+            <SelectItem value="all" className="text-sm font-bold">Worldwide</SelectItem>
           </SelectContent>
         </Select>
 
@@ -1331,7 +1341,7 @@ export default function SmartMapPage() {
                       </div>
                     )}
                     <div className="text-xs text-muted-foreground mb-1">
-                      📍 {marker.location}{marker.regionName && !marker.location.includes(marker.regionName) ? ` · ${marker.regionName}` : ""}
+                      📍 {marker.locationType ? `${marker.locationType[0].toUpperCase()}${marker.locationType.slice(1)} · ` : ""}{marker.location}{marker.regionName && !marker.location.includes(marker.regionName) ? ` · ${marker.regionName}` : ""}
                     </div>
                     <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mb-1">
                       🛒 {marker.productCount} approved product{marker.productCount !== 1 ? "s" : ""} · from {format(marker.minimumPrice, { sourceCurrency: marker.currency || "GBP" })}

@@ -33,6 +33,7 @@ import {
   MAP_TILE_REFERRER_POLICY,
   OPENSTREETMAP_ATTRIBUTION,
 } from "@/lib/map-tiles";
+import { hasValidPublicCoordinates } from "@/lib/public-map-location";
 
 interface MapViewProps {
   products: Product[];
@@ -116,7 +117,7 @@ export function MapView({ products, onFarmerClick, autoLocate = true, compact = 
   }, [liveLocationError, liveLocationStatus]);
 
   const farmerMarkers: FarmerMarker[] = products.reduce((acc, product) => {
-    if (!Number.isFinite(product.farmerLatitude) || !Number.isFinite(product.farmerLongitude)) return acc;
+    if (product.farmerIsVerified !== true || !hasValidPublicCoordinates(product.farmerLatitude, product.farmerLongitude)) return acc;
     const farmerName = product.farmerName?.trim() || "Seller not specified";
     const farmerLocation = product.farmerLocation?.trim() || "Location not specified";
     const existing = acc.find((m) => m.id === product.farmerId);

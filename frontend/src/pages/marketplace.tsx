@@ -26,7 +26,7 @@ type MarketplaceResponse = { products: Product[]; markers: MarketplaceMarker[]; 
 type MapConfig = { mapProvider: string; tileUrl: string; tileAttribution: string; geocodingProvider: string; googleMapsApiKey?: string };
 
 function MarketplaceFilters(props: any) {
-  const { categoryId, subcategoryId, regionId, quantity, qualityGrade, minPrice, maxPrice, minRating, scope, regions, onChange } = props;
+  const { categoryId, subcategoryId, regionId, quantity, qualityGrade, minPrice, maxPrice, minRating, scope, radiusKm, regions, onChange } = props;
   const categories = props.categories as Category[];
   const selected = categories.find((category) => category.id === categoryId);
   return <div className="space-y-5">
@@ -40,6 +40,7 @@ function MarketplaceFilters(props: any) {
     </div>
     <div className="space-y-2"><Label>Marketplace region</Label><Select value={regionId || "global"} onValueChange={(value) => onChange({ regionId: value === "global" ? "" : value })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="global">Global marketplace</SelectItem>{regions.filter((region: Region) => !["country", "state", "province"].includes(region.type)).map((region: Region) => <SelectItem key={region.id} value={region.id}>{region.name}, {region.countryCode}</SelectItem>)}</SelectContent></Select></div>
     <div className="space-y-2"><Label>Visibility</Label><Select value={scope} onValueChange={(value) => onChange({ scope: value })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="global">Local first + global</SelectItem><SelectItem value="local">Local fulfilment only</SelectItem></SelectContent></Select></div>
+    <div className="space-y-2"><Label>Distance from selected location</Label><Select value={radiusKm || "all"} onValueChange={(value) => onChange({ radiusKm: value === "all" ? "" : value })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Worldwide</SelectItem>{[5, 10, 25, 50, 100, 250, 500].map((radius) => <SelectItem key={radius} value={String(radius)}>Within {radius} km</SelectItem>)}</SelectContent></Select><p className="text-xs text-muted-foreground">Distance filters include only sellers with a public city or region location.</p></div>
     <div className="grid grid-cols-2 gap-2"><div><Label>Quantity</Label><Input type="number" min="1" value={quantity} onChange={(event) => onChange({ quantity: event.target.value })} /></div><div><Label>Quality grade</Label><Select value={qualityGrade || "any"} onValueChange={(value) => onChange({ qualityGrade: value === "any" ? "" : value })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="any">Any grade</SelectItem><SelectItem value="A">Grade A</SelectItem><SelectItem value="B">Grade B</SelectItem><SelectItem value="C">Grade C</SelectItem></SelectContent></Select></div></div>
     <div className="space-y-2"><Label>Seller rating</Label><Select value={minRating || "any"} onValueChange={(value) => onChange({ minRating: value === "any" ? "" : value })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="any">Any rating</SelectItem><SelectItem value="4">4+ stars</SelectItem><SelectItem value="4.5">4.5+ stars</SelectItem></SelectContent></Select></div>
     <div className="grid grid-cols-2 gap-2"><div><Label>Min price</Label><Input type="number" min="0" value={minPrice} onChange={(event) => onChange({ minPrice: event.target.value })} /></div><div><Label>Max price</Label><Input type="number" min="0" value={maxPrice} onChange={(event) => onChange({ maxPrice: event.target.value })} /></div></div>
@@ -54,7 +55,7 @@ export default function MarketplacePage() {
   const { toast } = useToast();
   const { data: categories = [] } = useCatalogCategories("buyer");
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
-  const [filters, setFilters] = useState({ search: params.get("search") || "", categoryId: params.get("category") || "", subcategoryId: params.get("subcategory") || "", regionId: params.get("regionId") || "", quantity: "", qualityGrade: "", minPrice: "", maxPrice: "", minRating: "", scope: "global", sortBy: "distance" });
+  const [filters, setFilters] = useState({ search: params.get("search") || "", categoryId: params.get("category") || "", subcategoryId: params.get("subcategory") || "", regionId: params.get("regionId") || "", quantity: "", qualityGrade: "", minPrice: "", maxPrice: "", minRating: "", scope: "global", radiusKm: "", sortBy: "distance" });
   const productRefs = useRef(new Map<string, HTMLDivElement>());
   const { data: regions = [] } = useQuery<Region[]>({ queryKey: ["/api/marketplace/regions"] });
   const { data: config } = useQuery<MapConfig>({ queryKey: ["/api/marketplace/config"] });

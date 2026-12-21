@@ -19,6 +19,7 @@ type VerificationState = {
   profile: null | {
     country: string; entityType: string; legalName: string; tradingName?: string | null; registrationNumber?: string | null;
     registeredAddress: Address; operatingAddress: Address; primaryActivities: string[]; website?: string | null; contactEmail: string; contactPhone: string;
+    publicLocationType: "business" | "farm" | "warehouse"; publicLocationVisibility: "hidden" | "city" | "region";
   };
   case: null | { id: string; status: string; reviewReason?: string | null; submittedAt?: string | null; expiresAt?: string | null };
   identifiers: Array<{ id: string; country: string; type: string; maskedValue: string; status: string }>;
@@ -30,7 +31,11 @@ type VerificationState = {
 };
 
 const emptyAddress = (country = "IN"): Address => ({ line1: "", line2: "", city: "", region: "", postalCode: "", country });
-const initialProfile = { country: "IN", entityType: "individual", legalName: "", tradingName: "", registrationNumber: "", registeredAddress: emptyAddress(), operatingAddress: emptyAddress(), primaryActivities: ["fresh_produce"], website: "", contactEmail: "", contactPhone: "" };
+const initialProfile = { country: "IN", entityType: "individual", legalName: "", tradingName: "", registrationNumber: "", registeredAddress: emptyAddress(), operatingAddress: emptyAddress(), publicLocationType: "business" as const, publicLocationVisibility: "hidden" as const, primaryActivities: ["fresh_produce"], website: "", contactEmail: "", contactPhone: "" };
+type SellerProfileDraft = Omit<typeof initialProfile, "publicLocationType" | "publicLocationVisibility"> & {
+  publicLocationType: "business" | "farm" | "warehouse";
+  publicLocationVisibility: "hidden" | "city" | "region";
+};
 const activityOptions = [
   ["fresh_produce", "Fresh produce"], ["food", "Food"], ["processed_food", "Processed food"], ["dairy", "Dairy"], ["meat", "Meat or poultry"], ["seeds", "Seeds"], ["fertilizer", "Fertilizer"], ["agricultural_tools", "Agricultural tools"],
 ] as const;
@@ -62,7 +67,7 @@ export function SellerVerificationCenter() {
   const { user } = useAuth();
   const { toast } = useToast();
   const { data, isLoading } = useQuery<VerificationState>({ queryKey: ["/api/seller/verification/status"] });
-  const [profile, setProfile] = useState(initialProfile);
+  const [profile, setProfile] = useState<SellerProfileDraft>(initialProfile);
   const [sameAddress, setSameAddress] = useState(true);
   const [taxType, setTaxType] = useState("pan");
   const [taxValue, setTaxValue] = useState("");
@@ -147,6 +152,15 @@ export function SellerVerificationCenter() {
       <AddressFields title="Registered address" value={profile.registeredAddress} disabled={locked} onChange={(registeredAddress) => setProfile((current) => ({ ...current, registeredAddress }))} />
       <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" disabled={locked} checked={sameAddress} onChange={(event) => setSameAddress(event.target.checked)} />Operating address is the same</label>
       {!sameAddress && <AddressFields title="Operating address" value={profile.operatingAddress} disabled={locked} onChange={(operatingAddress) => setProfile((current) => ({ ...current, operatingAddress }))} />}
+       <fieldset className="space-y-3 rounded-xl border bg-muted/20 p-4">
+         <legend className="px-2 text-sm font-black">Public business location</legend>
+         <p className="text-xs text-muted-foreground">This is separate from your personal profile location. Only the city or region center is public; street addresses are never shown on marketplace maps.</p>
+         <div className="grid gap-4 sm:grid-cols-2">
+           <div><Label>Location type</Label><Select disabled={locked} value={profile.publicLocationType} onValueChange={(publicLocationType) => setProfile((current) => ({ ...current, publicLocationType: publicLocationType as typeof current.publicLocationType }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{[["business", "Business"], ["farm", "Farm"], ["warehouse", "Warehouse"]].map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></div>
+           <div><Label>Map visibility</Label><Select disabled={locked} value={profile.publicLocationVisibility} onValueChange={(publicLocationVisibility) => setProfile((current) => ({ ...current, publicLocationVisibility: publicLocationVisibility as typeof current.publicLocationVisibility }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{[["hidden", "Do not show on map"], ["city", "Show city"], ["region", "Show region"]].map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></div>
+         </div>
+         <p className="text-xs text-muted-foreground">Delivery availability continues to use your approved marketplace regions, not this map pin.</p>
+       </fieldset>
       <div><Label>Primary activities</Label><div className="mt-2 flex flex-wrap gap-2">{activityOptions.map(([value, label]) => { const selected = profile.primaryActivities.includes(value); return <button type="button" disabled={locked} key={value} onClick={() => setProfile((current) => ({ ...current, primaryActivities: selected ? current.primaryActivities.filter((item) => item !== value) : [...current.primaryActivities, value] }))} className={`rounded-full border px-3 py-1.5 text-xs font-bold ${selected ? "border-primary bg-primary text-primary-foreground" : "bg-background"}`}>{selected && <Check className="mr-1 inline h-3 w-3" />}{label}</button>; })}</div></div>
       <div className="grid gap-4 sm:grid-cols-2"><div><Label>Contact email</Label><Input disabled={locked} type="email" value={profile.contactEmail} onChange={(event) => setProfile((current) => ({ ...current, contactEmail: event.target.value }))} /></div><div><Label>Contact phone</Label><Input disabled={locked} value={profile.contactPhone} onChange={(event) => setProfile((current) => ({ ...current, contactPhone: event.target.value }))} /></div></div>
       <Button disabled={locked || saveProfile.isPending} onClick={() => saveProfile.mutate()}>{saveProfile.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save business profile</Button>

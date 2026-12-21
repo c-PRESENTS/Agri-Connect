@@ -15,6 +15,7 @@ export type MarketplaceMarker = {
   location: string;
   regionName?: string | null;
   organisationName?: string | null;
+  locationType?: "business" | "farm" | "warehouse" | null;
   productCount: number;
   minimumPrice: number;
   currency?: string;
@@ -104,7 +105,7 @@ export function MarketplaceResultsMap({ markers, center, tileUrl, attribution, p
                 <button type="button" className="text-left" onClick={() => onSellerSelect(marker.sellerId)}>
                   <strong className="text-sm">{marker.sellerName}</strong><br />
                   {marker.organisationName && <span className="font-semibold text-emerald-700">{marker.organisationName}<br /></span>}
-                  <span>{marker.location}</span><br />
+                  <span>{marker.locationType ? `${marker.locationType[0].toUpperCase()}${marker.locationType.slice(1)} · ` : ""}{marker.location}</span><br />
                   <span>{marker.productCount} matching {marker.productCount === 1 ? "product" : "products"} · from {format(marker.minimumPrice, { sourceCurrency: marker.currency || "GBP" })}</span>
                 </button>
                 <div className="pt-1">

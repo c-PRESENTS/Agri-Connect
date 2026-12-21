@@ -135,7 +135,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
   const { toast } = useToast();
   const cartCount = cartItemCount ?? itemCount;
   const { t, i18n } = useTranslation();
-  const { location: liveLocation, refresh: refreshLiveLocation } = useLiveLocation();
+  const { location: liveLocation } = useLiveLocation();
 
   const baseLang = i18n.language ? i18n.language.split("-")[0] : "en";
 
@@ -303,7 +303,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
 
         {/* ── 4. LOCATION SELECTOR ("Deliver to...") ── */}
         <div
-          onClick={refreshLiveLocation}
+          onClick={() => setLocation("/map")}
           className="hidden xl:flex items-center gap-1.5 px-2 py-1 rounded-xl border border-transparent hover:border-slate-200 dark:hover:border-border/60 hover:bg-slate-50 dark:hover:bg-muted/40 cursor-pointer transition-all select-none shrink-0"
           title="Change delivery location"
         >

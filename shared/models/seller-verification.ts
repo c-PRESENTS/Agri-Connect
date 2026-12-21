@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -55,6 +56,11 @@ export const sellerBusinessProfiles = pgTable(
     registrationNumber: varchar("registration_number", { length: 120 }),
     registeredAddress: jsonb("registered_address").notNull(),
     operatingAddress: jsonb("operating_address").notNull(),
+    publicLocationType: varchar("public_location_type", { length: 20 }).notNull().default("business"),
+    publicLocationVisibility: varchar("public_location_visibility", { length: 20 }).notNull().default("hidden"),
+    publicLocationLabel: varchar("public_location_label", { length: 180 }),
+    publicLatitude: doublePrecision("public_latitude"),
+    publicLongitude: doublePrecision("public_longitude"),
     primaryActivities: jsonb("primary_activities").notNull().default(sql`'[]'::jsonb`),
     website: varchar("website", { length: 500 }),
     contactEmail: varchar("contact_email", { length: 320 }).notNull(),
@@ -187,6 +193,8 @@ export const sellerBusinessProfileInputSchema = z.object({
   registrationNumber: z.string().trim().max(120).optional().default(""),
   registeredAddress: addressSchema,
   operatingAddress: addressSchema,
+  publicLocationType: z.enum(["business", "farm", "warehouse"]).default("business"),
+  publicLocationVisibility: z.enum(["hidden", "city", "region"]).default("hidden"),
   primaryActivities: z.array(z.string().trim().min(1).max(80)).min(1).max(20),
   website: z.string().url().max(500).optional().or(z.literal("")),
   contactEmail: z.string().email().max(320),
@@ -218,7 +226,11 @@ export const sellerDocumentInputSchema = z.object({
 
 export const sellerVerificationReviewSchema = adminVerificationReviewInputSchema;
 
-export type SellerBusinessProfileInput = z.infer<typeof sellerBusinessProfileInputSchema>;
+export type SellerBusinessProfileInput = z.infer<typeof sellerBusinessProfileInputSchema> & {
+  publicLocationLabel?: string | null;
+  publicLatitude?: number | null;
+  publicLongitude?: number | null;
+};
 export type SellerVerificationStatus = z.infer<typeof sellerVerificationStatusSchema>;
 
 export interface SellerVerificationCapability {

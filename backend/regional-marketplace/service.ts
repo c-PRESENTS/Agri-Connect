@@ -11,12 +11,22 @@ type MarketplaceSearch = ProductFilters & {
   page?: number;
   pageSize?: number;
   scope?: "local" | "global";
+  radiusKm?: number;
 };
 
 type EnrichedMarketplaceProduct = Product & {
   organisationId?: string | null;
   organisationName?: string | null;
 };
+
+export function isWithinMarketplaceRadius(
+  distanceKm: number | undefined,
+  radiusKm: number | undefined,
+  hasPublicCoordinates: boolean,
+): boolean {
+  if (radiusKm == null) return true;
+  return hasPublicCoordinates && distanceKm != null && Number.isFinite(distanceKm) && distanceKm <= radiusKm;
+}
 
 function sellerMarkers(products: EnrichedMarketplaceProduct[]) {
   const grouped = new Map<string, {
@@ -28,6 +38,7 @@ function sellerMarkers(products: EnrichedMarketplaceProduct[]) {
     regionName: string | null;
     organisationId: string | null;
     organisationName: string | null;
+    locationType: "business" | "farm" | "warehouse" | null;
     isLocal: boolean;
     isOnline: boolean;
     productCount: number;
@@ -52,6 +63,7 @@ function sellerMarkers(products: EnrichedMarketplaceProduct[]) {
         current.organisationId = product.organisationId ?? null;
         current.organisationName = product.organisationName;
       }
+        if (!current.locationType && product.farmerLocationType) current.locationType = product.farmerLocationType;
       if (current.productIds.length < 50) current.productIds.push(product.id);
     } else if (grouped.size < 200) {
       grouped.set(product.farmerId, {
@@ -63,6 +75,7 @@ function sellerMarkers(products: EnrichedMarketplaceProduct[]) {
         regionName: product.regionName ?? null,
         organisationId: product.organisationId ?? null,
         organisationName: product.organisationName ?? null,
+        locationType: product.farmerLocationType ?? null,
         isLocal: Boolean(product.localFulfilmentEligible),
         isOnline: product.farmerIsOnline === true,
         productCount: 1,
@@ -106,6 +119,10 @@ export class RegionalMarketplaceService {
       const distance = input.latitude != null && input.longitude != null
         ? Math.round(haversineKm({ lat: input.latitude, lng: input.longitude }, { lat: product.farmerLatitude, lng: product.farmerLongitude }) * 10) / 10
         : product.distance;
+      const hasPublicCoords = Number.isFinite(product.farmerLatitude) &&
+        Number.isFinite(product.farmerLongitude) &&
+        !(product.farmerLatitude === 0 && product.farmerLongitude === 0);
+      if (!isWithinMarketplaceRadius(distance, input.radiusKm, hasPublicCoords)) return [];
       const localFulfilmentEligible = approved.canFulfil && Boolean(effectiveRegionId && effectiveRegionId === approved.regionId);
       if (input.scope === "local" && !localFulfilmentEligible) return [];
       return [{

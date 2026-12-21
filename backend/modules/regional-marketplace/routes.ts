@@ -119,6 +119,9 @@ export function registerRegionalMarketplaceRoutes(app: Express): void {
         qualityGrade: req.query.qualityGrade === "A" || req.query.qualityGrade === "B" || req.query.qualityGrade === "C" ? req.query.qualityGrade : undefined,
         page: numberQuery(req.query.page),
         pageSize: numberQuery(req.query.pageSize),
+        radiusKm: [5, 10, 25, 50, 100, 250, 500].includes(numberQuery(req.query.radiusKm) ?? -1)
+          ? numberQuery(req.query.radiusKm)
+          : undefined,
         sortBy: req.query.sortBy === "price_asc" || req.query.sortBy === "price_desc" || req.query.sortBy === "rating" || req.query.sortBy === "distance" || req.query.sortBy === "newest" ? req.query.sortBy : undefined,
       }));
     } catch (error) {

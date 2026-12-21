@@ -36,7 +36,7 @@ export interface LiveLocation {
   label: string;
   countryCode: string | null;
   updatedAt: string;
-  source: "device" | "profile";
+  source: "device" | "profile" | "manual";
 }
 
 interface LiveLocationContextValue {
@@ -45,6 +45,7 @@ interface LiveLocationContextValue {
   isTracking: boolean;
   error: string | null;
   refresh(): void;
+  setManualLocation(location: Pick<LiveLocation, "latitude" | "longitude" | "label" | "countryCode">): void;
   startTracking(): void;
   stopTracking(): void;
 }
@@ -79,7 +80,7 @@ function readStoredDeviceLocation(): LiveLocation | null {
       label: typeof parsed.label === "string" && parsed.label.trim() ? parsed.label.trim() : "Current device location",
       countryCode: typeof parsed.countryCode === "string" && parsed.countryCode.trim() ? parsed.countryCode.trim().toUpperCase() : null,
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
-      source: "device",
+      source: parsed.source === "manual" ? "manual" : "device",
     };
   } catch {
     return null;
@@ -89,7 +90,7 @@ function readStoredDeviceLocation(): LiveLocation | null {
 function writeStoredDeviceLocation(value: LiveLocation | null): void {
   if (typeof window === "undefined") return;
   try {
-    if (value && value.source === "device") {
+    if (value && (value.source === "device" || value.source === "manual")) {
       window.sessionStorage.setItem(LIVE_LOCATION_STORAGE_KEY, JSON.stringify(value));
     } else {
       window.sessionStorage.removeItem(LIVE_LOCATION_STORAGE_KEY);
@@ -279,17 +280,17 @@ export function LiveLocationProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const handleGeolocationError = useCallback((geolocationError: GeolocationPositionError) => {
-    const fallback = latestLocationRef.current?.source === "device"
+    const fallback = latestLocationRef.current?.source === "device" || latestLocationRef.current?.source === "manual"
       ? latestLocationRef.current
       : profileFallback(user);
     if (geolocationError.code === geolocationError.PERMISSION_DENIED) {
       stopWatch();
-      latestLocationRef.current = profileFallback(user);
-      setLocation(profileFallback(user));
-      writeStoredDeviceLocation(null);
+      latestLocationRef.current = fallback;
+      setLocation(fallback);
+      if (fallback?.source !== "manual") writeStoredDeviceLocation(null);
       setStatus("denied");
       setError("Location permission was denied. Enable location access in your browser to track your exact position.");
-      window.dispatchEvent(new CustomEvent(LIVE_LOCATION_EVENT, { detail: profileFallback(user) }));
+      window.dispatchEvent(new CustomEvent(LIVE_LOCATION_EVENT, { detail: fallback }));
       return;
     }
     latestLocationRef.current = fallback;
@@ -353,6 +354,13 @@ export function LiveLocationProvider({ children }: { children: ReactNode }) {
 
     const stored = readStoredDeviceLocation();
     const fallback = stored ?? profileFallback(user);
+    if (stored?.source === "manual") {
+      latestLocationRef.current = stored;
+      setLocation(stored);
+      setStatus("active");
+      window.dispatchEvent(new CustomEvent(LIVE_LOCATION_EVENT, { detail: stored }));
+      return;
+    }
     if (!("geolocation" in navigator)) {
       latestLocationRef.current = fallback;
       setLocation(fallback);
@@ -400,15 +408,33 @@ export function LiveLocationProvider({ children }: { children: ReactNode }) {
     stopWatch();
   }, [stopWatch]);
 
+  const setManualLocation = useCallback((selected: Pick<LiveLocation, "latitude" | "longitude" | "label" | "countryCode">) => {
+    if (!hasValidCoordinates(selected.latitude, selected.longitude)) return;
+    stopWatch();
+    const next: LiveLocation = {
+      ...selected,
+      accuracyMeters: null,
+      heading: null,
+      speed: null,
+      countryCode: selected.countryCode?.toUpperCase() ?? null,
+      updatedAt: new Date().toISOString(),
+      source: "manual",
+    };
+    applyLocation(next);
+    const countryRegion = next.countryCode && regions.find((candidate) => candidate.code === next.countryCode);
+    if (countryRegion) setRegion(countryRegion, "manual");
+  }, [applyLocation, setRegion, stopWatch]);
+
   const value = useMemo<LiveLocationContextValue>(() => ({
     location,
     status,
     isTracking,
     error,
     refresh,
+    setManualLocation,
     startTracking,
     stopTracking,
-  }), [error, isTracking, location, refresh, startTracking, status, stopTracking]);
+  }), [error, isTracking, location, refresh, setManualLocation, startTracking, status, stopTracking]);
 
   return <LiveLocationContext.Provider value={value}>{children}</LiveLocationContext.Provider>;
 }

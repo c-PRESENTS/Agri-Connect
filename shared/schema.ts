@@ -222,6 +222,7 @@ export interface Product {
   farmerLocation: string;
   farmerLatitude: number;
   farmerLongitude: number;
+  farmerLocationType?: "business" | "farm" | "warehouse";
   distance?: number;
   images: string[];
   isOrganic: boolean;
