@@ -75,7 +75,7 @@ const providerConfigurationSchema = z.object({
   approvalVerifiedAt: z.coerce.date(),
   nextReviewAt: z.coerce.date(),
   expiresAt: z.coerce.date(),
-  configuration: z.record(z.union([z.boolean(), z.string().max(255), z.number().finite(), z.array(z.string().max(3)).max(250)])),
+  configuration: z.record(z.string(), z.union([z.boolean(), z.string().max(255), z.number().finite(), z.array(z.string().max(3)).max(250)])),
   capabilities: z.object({
     maximumSellersPerCheckout: z.number().int().positive().max(1000),
     maximumAllocationsPerPayment: z.number().int().positive().max(5000),
