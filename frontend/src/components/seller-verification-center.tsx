@@ -41,12 +41,6 @@ const activityOptions = [
 ] as const;
 const countryOptions = getData().sort((first, second) => first.name.localeCompare(second.name));
 
-function defaultTaxType(country: string): string {
-  if (country === "IN") return "pan";
-  if (country === "GB") return "company_registration";
-  return "tax_id";
-}
-
 function statusStyle(status = "not_started") {
   if (status === "verified") return "bg-emerald-100 text-emerald-800";
   if (["pending_review", "in_progress"].includes(status)) return "bg-amber-100 text-amber-800";
@@ -68,6 +62,13 @@ export function SellerVerificationCenter() {
   const { toast } = useToast();
   const { data, isLoading } = useQuery<VerificationState>({ queryKey: ["/api/seller/verification/status"] });
   const [profile, setProfile] = useState<SellerProfileDraft>(initialProfile);
+  const { data: draftChecklist } = useQuery<{
+    supported: boolean;
+    requirements: SellerVerificationRequirement[];
+    providerAvailability: Array<{ provider: string; status: string; reason: string }>;
+  }>({
+    queryKey: [`/api/seller/verification/requirements?country=${encodeURIComponent(profile.country)}&entityType=${encodeURIComponent(profile.entityType)}`],
+  });
   const [sameAddress, setSameAddress] = useState(true);
   const [taxType, setTaxType] = useState("pan");
   const [taxValue, setTaxValue] = useState("");
@@ -85,12 +86,23 @@ export function SellerVerificationCenter() {
         registrationNumber: data.profile.registrationNumber ?? "",
         website: data.profile.website ?? "",
       });
-      setTaxType(defaultTaxType(data.profile.country));
       setPerson((current) => ({ ...current, country: data.profile!.country }));
     } else if (user) {
       setProfile((current) => ({ ...current, legalName: user.name || [user.firstName, user.lastName].filter(Boolean).join(" "), contactEmail: user.email ?? "", contactPhone: user.phone ?? "" }));
     }
   }, [data?.profile, user]);
+
+  const activeRequirements = draftChecklist?.requirements ?? data?.requirements ?? [];
+  const registrationRequirement = activeRequirements.find((requirement) => requirement.code === "business_registration_number");
+  const availableTaxTypes = activeRequirements
+    .filter((requirement) => requirement.kind === "tax_id")
+    .map((requirement) => [requirement.code, `${requirement.label}${requirement.required ? " (required)" : " (if applicable)"}`] as const);
+
+  useEffect(() => {
+    if (availableTaxTypes.length && !availableTaxTypes.some(([type]) => type === taxType)) {
+      setTaxType(availableTaxTypes[0][0]);
+    }
+  }, [profile.country, profile.entityType, draftChecklist?.requirements]);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["/api/seller/verification/status"] });
   const useApiMutation = (method: "POST" | "PUT" | "DELETE", url: string, body?: unknown) => useMutation({
@@ -103,7 +115,7 @@ export function SellerVerificationCenter() {
   const addPerson = useApiMutation("POST", "/api/seller/verification/people", { ...person, ownershipPercent: person.ownershipPercent ? Number(person.ownershipPercent) : undefined });
   const submit = useApiMutation("POST", "/api/seller/verification/submit", {});
 
-  const documentRequirements = useMemo(() => data?.requirements.filter((item) => item.kind === "document") ?? [], [data?.requirements]);
+  const documentRequirements = useMemo(() => activeRequirements.filter((item) => item.kind === "document"), [activeRequirements]);
   const selectedRequirement = documentRequirements.find((item) => item.code === documentRequirement);
   const uploadDocument = useMutation({
     mutationFn: async () => {
@@ -125,12 +137,6 @@ export function SellerVerificationCenter() {
   const completed = required.filter((item) => item.complete).length;
   const progress = required.length ? Math.round(completed / required.length * 100) : 0;
   const locked = data?.case?.status === "pending_review";
-  const availableTaxTypes = profile.country === "IN"
-    ? [["pan", "PAN"], ["gstin", "GSTIN (when applicable)"]]
-    : profile.country === "GB"
-      ? [["company_registration", "Companies House number"], ["vat", "VAT number (when applicable)"]]
-      : [["tax_id", "Tax identification number"], ["vat", "VAT / GST number (when applicable)"]];
-
   if (isLoading) return <Card><CardContent className="flex items-center gap-2 p-8"><Loader2 className="h-5 w-5 animate-spin" />Loading verification centre</CardContent></Card>;
 
   return <div className="space-y-5" data-testid="seller-verification-center">
@@ -145,10 +151,12 @@ export function SellerVerificationCenter() {
       {data?.case?.reviewReason && <div className="flex gap-2 border-t border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-900"><AlertCircle className="h-5 w-5 shrink-0" /><div><strong>Review note:</strong> {data.case.reviewReason}</div></div>}
     </Card>
 
+    {draftChecklist && !draftChecklist.supported && <Card className="border-amber-300 bg-amber-50"><CardContent className="p-4 text-sm text-amber-950"><strong>Verification is not configured for this country.</strong> The platform will not request tax identifiers or business evidence until country-specific requirements are approved. No external verification provider is enabled.</CardContent></Card>}
+
     <Card><CardHeader><CardTitle className="flex items-center gap-2"><Building2 className="h-5 w-5 text-primary" />1. Business profile</CardTitle></CardHeader><CardContent className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-2"><div><Label>Business country</Label><Select disabled={locked} value={profile.country} onValueChange={(country) => { setProfile((current) => ({ ...current, country, registeredAddress: { ...current.registeredAddress, country }, operatingAddress: { ...current.operatingAddress, country } })); setTaxType(defaultTaxType(country)); setTaxValue(""); setPerson((current) => ({ ...current, country })); }}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{countryOptions.map((country) => <SelectItem key={country.code} value={country.code}>{country.name}</SelectItem>)}</SelectContent></Select></div><div><Label>Business type</Label><Select disabled={locked} value={profile.entityType} onValueChange={(entityType) => setProfile((current) => ({ ...current, entityType }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{["individual", "sole_proprietor", "partnership", "company", "cooperative", "nonprofit"].map((value) => <SelectItem key={value} value={value}>{value.replaceAll("_", " ")}</SelectItem>)}</SelectContent></Select></div></div>
+      <div className="grid gap-4 sm:grid-cols-2"><div><Label>Business country</Label><Select disabled={locked} value={profile.country} onValueChange={(country) => { setProfile((current) => ({ ...current, country, registeredAddress: { ...current.registeredAddress, country }, operatingAddress: { ...current.operatingAddress, country } })); setTaxValue(""); setPerson((current) => ({ ...current, country })); }}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{countryOptions.map((country) => <SelectItem key={country.code} value={country.code}>{country.name}</SelectItem>)}</SelectContent></Select></div><div><Label>Business type</Label><Select disabled={locked} value={profile.entityType} onValueChange={(entityType) => setProfile((current) => ({ ...current, entityType }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{["individual", "sole_proprietor", "partnership", "company", "cooperative", "nonprofit"].map((value) => <SelectItem key={value} value={value}>{value.replaceAll("_", " ")}</SelectItem>)}</SelectContent></Select></div></div>
       <div className="grid gap-4 sm:grid-cols-2"><div><Label>Legal name</Label><Input disabled={locked} value={profile.legalName} onChange={(event) => setProfile((current) => ({ ...current, legalName: event.target.value }))} /></div><div><Label>Trading name</Label><Input disabled={locked} value={profile.tradingName} onChange={(event) => setProfile((current) => ({ ...current, tradingName: event.target.value }))} /></div></div>
-      <div><Label>{profile.country === "IN" ? "GSTIN number (when applicable)" : "Business registration number (when applicable)"}</Label><Input disabled={locked} value={profile.registrationNumber} onChange={(event) => setProfile((current) => ({ ...current, registrationNumber: event.target.value }))} /></div>
+       {registrationRequirement && <div><Label>{registrationRequirement.label}{registrationRequirement.required ? " *" : ""}</Label><Input disabled={locked} value={profile.registrationNumber} onChange={(event) => setProfile((current) => ({ ...current, registrationNumber: event.target.value }))} /><p className="mt-1 text-xs text-muted-foreground">{registrationRequirement.description}</p></div>}
       <AddressFields title="Registered address" value={profile.registeredAddress} disabled={locked} onChange={(registeredAddress) => setProfile((current) => ({ ...current, registeredAddress }))} />
       <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" disabled={locked} checked={sameAddress} onChange={(event) => setSameAddress(event.target.checked)} />Operating address is the same</label>
       {!sameAddress && <AddressFields title="Operating address" value={profile.operatingAddress} disabled={locked} onChange={(operatingAddress) => setProfile((current) => ({ ...current, operatingAddress }))} />}

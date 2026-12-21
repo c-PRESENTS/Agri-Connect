@@ -8,6 +8,7 @@ import type {
 import { pool } from "../config/db";
 import { sellerCapabilities } from "../seller-verification/capabilities";
 import { sellerVerificationService } from "../seller-verification/service";
+import { sellerVerificationProviderAvailability } from "../seller-verification/requirements";
 import type { AdminUserDirectoryQuery, AdminVerificationQueueQuery } from "./admin-user-validation";
 
 const USER_SORT_COLUMNS: Record<AdminUserDirectoryQuery["sort"], string> = {
@@ -262,6 +263,7 @@ export async function getAdminVerificationDetail(caseId: string): Promise<AdminV
       expiresAt: iso(row.expires_at),
       updatedAt: iso(row.updated_at)!,
     },
+    providerAvailability: sellerVerificationProviderAvailability(String(row.country)),
     seller: {
       displayName: row.seller_name,
       email: row.seller_email ?? null,
@@ -319,6 +321,8 @@ export async function getAdminVerificationDetail(caseId: string): Promise<AdminV
       kind: item.kind,
       required: item.required,
       complete: item.complete,
+      acceptedDocumentTypes: item.acceptedDocumentTypes,
+      condition: item.condition,
     })),
     events: eventResult.rows.map((item: Record<string, any>) => ({ id: item.id, eventType: item.event_type, actorName: item.actor_name, createdAt: iso(item.created_at)! })),
     generatedAt: new Date().toISOString(),

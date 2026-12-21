@@ -15,7 +15,7 @@ import { AdminUserOperationError, reviewAdminVerification } from "../../organisa
 import { sellerVerificationRepository } from "../../repositories/seller-verification-repository";
 import { sellerDocumentStorage, MAX_DOCUMENT_BYTES } from "../../seller-verification/document-storage";
 import { SellerVerificationRuleError, sellerVerificationService } from "../../seller-verification/service";
-import { sellerRequirements } from "../../seller-verification/requirements";
+import { sellerRequirements, sellerVerificationProviderAvailability } from "../../seller-verification/requirements";
 import { geocodeLocation } from "../../location/geocoder";
 
 type Deps = { getUserId(req: Request): string | undefined };
@@ -68,7 +68,10 @@ export function registerSellerVerificationRoutes(app: Express, deps: Deps): void
     const profile = await sellerVerificationRepository.getProfile(sellerId);
     const country = typeof req.query.country === "string" ? req.query.country.toUpperCase() : profile?.country ?? "";
     const entityType = typeof req.query.entityType === "string" ? req.query.entityType : profile?.entityType ?? "individual";
-    return res.json(sellerRequirements({ country, entityType, primaryActivities: profile?.primaryActivities as string[] | undefined }));
+    return res.json({
+      ...sellerRequirements({ country, entityType, primaryActivities: profile?.primaryActivities as string[] | undefined }),
+      providerAvailability: sellerVerificationProviderAvailability(country),
+    });
   });
 
   app.put("/api/seller/verification/business-profile", isAuthenticated, async (req, res) => {

@@ -507,7 +507,7 @@ export default function CheckoutPaymentPage() {
                   </div>
                   <div className="flex justify-between items-center gap-4">
                     <span className="font-bold text-muted-foreground">Taxes</span>
-                    <span className="text-right text-xs font-bold text-muted-foreground">Included where applicable</span>
+                    <span className="text-right text-xs font-bold text-muted-foreground">{quote.taxSnapshot?.basis ?? "Tax is not assessed until the delivery country is confirmed"}</span>
                   </div>
                   {Number(quote.platformFeeMinor) > 0 && (
                     <div className="flex justify-between items-center">

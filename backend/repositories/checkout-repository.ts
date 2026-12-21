@@ -134,6 +134,21 @@ export class CheckoutRepository {
           JSON.stringify(input.order), input.order.createdAt,
         ],
       );
+      if (input.order.taxSnapshot) {
+        await client.query(
+          `UPDATE commerce_orders SET tax_jurisdiction=$2,tax_rule_version=$3,tax_basis=$4,
+             tax_rate=$5,tax_currency=$6,tax_status=$7 WHERE id=$1`,
+          [
+            input.order.id,
+            input.order.taxSnapshot.jurisdiction,
+            input.order.taxSnapshot.ruleVersion,
+            input.order.taxSnapshot.basis,
+            input.order.taxSnapshot.rate,
+            input.order.taxSnapshot.currency,
+            input.order.taxSnapshot.status,
+          ],
+        );
+      }
       for (const item of input.order.items) {
         await client.query(
           `INSERT INTO commerce_order_items
@@ -238,6 +253,21 @@ export class CheckoutRepository {
           JSON.stringify(input.order), input.order.createdAt,
         ],
       );
+      if (input.order.taxSnapshot) {
+        await client.query(
+          `UPDATE commerce_orders SET tax_jurisdiction=$2,tax_rule_version=$3,tax_basis=$4,
+             tax_rate=$5,tax_currency=$6,tax_status=$7 WHERE id=$1`,
+          [
+            input.order.id,
+            input.order.taxSnapshot.jurisdiction,
+            input.order.taxSnapshot.ruleVersion,
+            input.order.taxSnapshot.basis,
+            input.order.taxSnapshot.rate,
+            input.order.taxSnapshot.currency,
+            input.order.taxSnapshot.status,
+          ],
+        );
+      }
       for (const item of input.order.items) {
         await client.query(
           `INSERT INTO commerce_order_items

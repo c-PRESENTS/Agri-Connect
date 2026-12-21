@@ -944,7 +944,7 @@ export default function CheckoutPage() {
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="font-bold text-muted-foreground">Taxes</span>
-                    <span className="text-right text-xs font-bold text-muted-foreground">Included where applicable</span>
+                    <span className="text-right text-xs font-bold text-muted-foreground">Shown after delivery country validation</span>
                   </div>
                   <Separator className="my-2 h-0.5" />
                   <div className="flex justify-between items-center">

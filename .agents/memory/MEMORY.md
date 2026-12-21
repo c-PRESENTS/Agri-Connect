@@ -5,3 +5,4 @@
 - [Organization admin access](organization-admin-access.md) — Only the single configured platform owner receives global access; approved staff remain organization-scoped.
 - [Public seller locations](public-seller-locations.md) — Marketplace maps use only seller-approved city/region business pins, never profile or residential coordinates.
 - [Currency settlement snapshots](currency-settlement-snapshots.md) — Display currency can differ from settlement; only fresh provider-backed rates may price a quote, whose settlement currency stays fixed.
+- [Jurisdiction tax policy](jurisdiction-tax-policy.md) — Keep tax fail-closed: preserve UK legacy handling without inventing rates or legal responsibility, and reject destinations without approved rules.

@@ -27,6 +27,16 @@ export interface CheckoutQuoteResponse {
   shippingMinor: string;
   platformFeeMinor: string;
   totalMinor: string;
+  taxSnapshot?: {
+    status: string;
+    jurisdiction: string;
+    ruleVersion: string;
+    basis: string;
+    rate: number | null;
+    currency: string;
+    amountMinor: string;
+    responsibility: string;
+  };
   pricingSnapshot?: {
     settlementCurrency: string;
     rateBaseCurrency: string;

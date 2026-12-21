@@ -6,11 +6,13 @@ import { authStorage } from "../../auth/storage";
 import { storage } from "../../storage";
 import { checkoutRepository } from "../../repositories/checkout-repository";
 import { paymentRepository } from "../../repositories/payment-repository";
+import { sellerVerificationRepository } from "../../repositories/seller-verification-repository";
 import { eligibilityService } from "../../payments/eligibility-service";
 import { paymentRuntimeConfig } from "../../payments/config";
 import { paymentService } from "../../payments/payment-service";
 import { logPaymentFailure } from "../../payments/security";
 import { pricingService } from "../../payments/pricing-service";
+import { resolveTaxPolicy } from "../../tax/jurisdiction-policy";
 import { reconciliationService } from "../../payments/reconciliation-service";
 import { paymentOperationsRepository } from "../../repositories/payment-operations-repository";
 import { paymentStateService } from "../../payments/payment-state-service";
@@ -184,6 +186,7 @@ type QuoteData = {
     stale: boolean;
     settlementMinorDigits?: number;
   };
+  taxSnapshot?: Order["taxSnapshot"];
 };
 
 function selectQuotedCart(
@@ -239,6 +242,7 @@ function serializeQuote(quote: Awaited<ReturnType<typeof paymentRepository.getQu
     platformFeeMinor: quote.platformFeeMinor.toString(),
     totalMinor: quote.totalMinor.toString(),
     pricingSnapshot: data.pricingSnapshot,
+    taxSnapshot: data.taxSnapshot,
     expiresAt: quote.expiresAt,
     items: data.items ?? [],
     deliveryAddress: data.deliveryAddress,
@@ -569,11 +573,31 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
           code: "exchange_rate_unavailable",
         });
       }
+      const sellerProfiles = await Promise.all(
+        Array.from(new Set(selectedCart.map((item) => item.product.farmerId)))
+          .map((sellerId) => sellerVerificationRepository.getProfile(sellerId)),
+      );
+      const taxResolution = resolveTaxPolicy({
+        sellerCountries: sellerProfiles.flatMap((profile) => profile?.country ? [profile.country] : []),
+        destinationCountry: input.deliveryAddressStruct?.country,
+        productCategories: selectedCart.map((item) => item.product.categoryId),
+        transactionType: "goods",
+      }, currency, BigInt(0));
+      if (!taxResolution.supported) {
+        return res.status(422).json({
+          error: taxResolution.reason,
+          code: taxResolution.code,
+          jurisdiction: taxResolution.jurisdiction,
+          tax: { status: "unsupported" },
+        });
+      }
+      const taxSnapshot = taxResolution.snapshot;
       const pricing = pricingService.quoteFromMinorAmounts(
         convertedSubtotalMinor,
         currency,
         settlementShippingMinor,
         paymentRuntimeConfig.platformFeeBps,
+        BigInt(taxSnapshot.amountMinor),
       );
       const pricingSnapshot = {
         settlementCurrency: currency,
@@ -616,6 +640,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
           deliveryAddress,
           items: quotedItems,
           pricingSnapshot,
+          taxSnapshot,
         },
         expiresAt,
       });
@@ -741,6 +766,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
         items: orderItemsFromQuote(selectedCart, data),
         currency: quote.currency,
         pricingSnapshot: data.pricingSnapshot,
+        taxSnapshot: data.taxSnapshot,
         status: "order_placed",
         statusHistory: [{
           status: "order_placed",
@@ -860,6 +886,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
         items,
         currency: quote.currency,
         pricingSnapshot: quoteData.pricingSnapshot,
+        taxSnapshot: quoteData.taxSnapshot,
         status: "order_placed",
         statusHistory: [{ status: "order_placed", timestamp: now.toISOString(), note: "Awaiting verified payment" }],
         subtotal: Number(quote.subtotalMinor) / 100,

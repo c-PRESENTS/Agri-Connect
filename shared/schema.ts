@@ -335,6 +335,23 @@ export interface Order {
     stale: boolean;
     settlementMinorDigits?: number;
   };
+  taxSnapshot?: {
+    status: string;
+    jurisdiction: string;
+    ruleVersion: string;
+    basis: string;
+    rate: number | null;
+    currency: string;
+    amountMinor: string;
+    responsibility: string;
+    sellerCountries: string[];
+    destinationCountry: string;
+    productCategories: string[];
+    transactionType: string;
+    effectiveFrom: string;
+    source: string;
+    calculatedAt: string;
+  };
   status: OrderStatus;
   statusHistory: OrderStatusHistory[];
   total: number;

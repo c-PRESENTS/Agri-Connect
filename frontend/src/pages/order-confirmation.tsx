@@ -241,7 +241,7 @@ export default function OrderConfirmationPage() {
                 </div>
                 <div className="flex justify-between items-center text-muted-foreground font-bold">
                   <span>Taxes</span>
-                  <span className="font-bold text-xs">{order.tax > 0 ? format(order.tax, { sourceCurrency: order.currency ?? "GBP", includeCode: true, conversionMode: "source" }) : "Included where applicable"}</span>
+                  <span className="font-bold text-xs">{order.tax > 0 ? format(order.tax, { sourceCurrency: order.currency ?? "GBP", includeCode: true, conversionMode: "source" }) : order.taxSnapshot?.basis ?? "No tax snapshot recorded"}</span>
                 </div>
                 <Separator className="my-2 h-0.5" />
                 <div className="flex justify-between items-center font-black text-lg sm:text-xl uppercase">

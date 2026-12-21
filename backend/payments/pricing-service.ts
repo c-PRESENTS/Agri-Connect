@@ -16,9 +16,8 @@ export class PricingService {
     currency: PaymentCurrency,
     shippingMinor: bigint,
     platformFeeBps: number,
+    taxMinor: bigint = BigInt(0),
   ): CheckoutPricing {
-    // MVP catalog prices are tax-inclusive; do not add a blanket tax rate.
-    const taxMinor = BigInt(0);
     const platformFeeMinor = (subtotalMinor * BigInt(platformFeeBps)) / BigInt(10000);
     const money = (amountMinor: bigint): Money => ({ currency, amountMinor: amountMinor.toString() });
     return {

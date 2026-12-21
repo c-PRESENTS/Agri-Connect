@@ -607,7 +607,7 @@ export default function OrderDetailPage() {
               {order.tax !== undefined && (
                 <div className="flex justify-between text-muted-foreground">
                   <span>Taxes</span>
-                  <span>{order.tax > 0 ? format(order.tax, { sourceCurrency: order.currency ?? "GBP", includeCode: true, conversionMode: "source" }) : "Included where applicable"}</span>
+                  <span>{order.tax > 0 ? format(order.tax, { sourceCurrency: order.currency ?? "GBP", includeCode: true, conversionMode: "source" }) : order.taxSnapshot?.basis ?? "No tax snapshot recorded"}</span>
                 </div>
               )}
               <Separator />

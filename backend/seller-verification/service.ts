@@ -4,7 +4,7 @@ import {
 } from "@shared/schema";
 import { protectSensitiveValue } from "../security/sensitive-fields";
 import { sellerVerificationRepository } from "../repositories/seller-verification-repository";
-import { sellerRequirements, SELLER_REQUIREMENTS_VERSION } from "./requirements";
+import { sellerRequirements, sellerVerificationProviderAvailability } from "./requirements";
 import { sellerCapabilities } from "./capabilities";
 
 export class SellerVerificationRuleError extends Error {}
@@ -18,7 +18,12 @@ function requirementCompletion(
     documents: Array<{ requirementCode: string; status: string }>;
   },
 ): boolean {
-  if (requirement.kind === "profile") return Boolean(data.profile);
+  if (requirement.kind === "profile") {
+    if (requirement.code === "business_registration_number") {
+      return Boolean((data.profile as { registrationNumber?: string | null } | null)?.registrationNumber?.trim());
+    }
+    return Boolean(data.profile);
+  }
   if (requirement.kind === "tax_id") return data.identifiers.some((identifier) => identifier.type === requirement.code && identifier.status !== "rejected");
   if (requirement.kind === "person") {
     if (requirement.code === "authorized_representative") return data.people.some((person) => person.role === "representative");
@@ -42,6 +47,9 @@ export class SellerVerificationService {
   async saveProfile(sellerId: string, input: SellerBusinessProfileInput) {
     const requirements = sellerRequirements(input);
     if (!requirements.supported) throw new Error("Commercial seller verification is not yet supported for this country");
+    if (input.country === "GB" && input.registrationNumber && !/^(?:[A-Z]{2})?[0-9A-Z]{6,8}$/i.test(input.registrationNumber.replace(/\s+/g, ""))) {
+      throw new Error("Enter a valid Companies House registration number");
+    }
     const previous = await sellerVerificationRepository.getCase(sellerId);
     const profile = await sellerVerificationRepository.upsertProfile(sellerId, input);
     const verificationCase = await sellerVerificationRepository.upsertCase({
@@ -49,7 +57,7 @@ export class SellerVerificationService {
       sellerId,
       country: input.country,
       entityType: input.entityType,
-      requirementsVersion: SELLER_REQUIREMENTS_VERSION,
+      requirementsVersion: requirements.version,
       status: previous?.status === "pending_review" ? "needs_information" : previous?.status === "verified" ? "in_progress" : (previous?.status ?? "in_progress"),
       reviewReason: previous?.status === "verified" ? "Business information changed; re-verification is required." : previous?.reviewReason,
       reviewedAt: previous?.status === "verified" ? null : previous?.reviewedAt,
@@ -101,6 +109,9 @@ export class SellerVerificationService {
       supported: requirementsResult.supported,
       requirementsVersion: requirementsResult.version,
       requirements,
+      providerAvailability: sellerVerificationProviderAvailability(
+        profile?.country ?? verificationCase?.country ?? "",
+      ),
       capabilities: await sellerCapabilities(sellerId),
     };
   }
