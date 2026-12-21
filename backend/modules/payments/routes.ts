@@ -7,6 +7,7 @@ import { storage } from "../../storage";
 import { checkoutRepository } from "../../repositories/checkout-repository";
 import { paymentRepository } from "../../repositories/payment-repository";
 import { sellerVerificationRepository } from "../../repositories/seller-verification-repository";
+import { regionalMarketplaceRepository } from "../../repositories/regional-marketplace-repository";
 import { eligibilityService } from "../../payments/eligibility-service";
 import { paymentRuntimeConfig } from "../../payments/config";
 import { paymentService } from "../../payments/payment-service";
@@ -329,6 +330,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
         currency,
         sellerIds,
         sellerIds.length,
+        { buyerCountry: data.deliveryAddressStruct?.country, paymentMethod: "card" },
       );
       const razorpay = simulatedCard
         ? stripe
@@ -337,6 +339,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
             currency,
             sellerIds,
             sellerIds.length,
+            { buyerCountry: data.deliveryAddressStruct?.country, paymentMethod: "razorpay" },
           );
       const paypal = simulatedCard
         ? stripe
@@ -345,6 +348,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
             currency,
             sellerIds,
             sellerIds.length,
+            { buyerCountry: data.deliveryAddressStruct?.country, paymentMethod: "paypal" },
           );
       const cash =
         paymentRuntimeConfig.mvpModeEnabled || currency === "GBP"
@@ -522,6 +526,12 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
         }
         let shippingPence = 0;
         for (const [sellerId, sellerItems] of Array.from(bySeller.entries())) {
+          if (!await regionalMarketplaceRepository.sellerCanFulfilCountry(sellerId, input.deliveryAddressStruct.country)) {
+            return res.status(422).json({
+              error: "Seller has no active fulfilment assignment for this destination country.",
+              code: "seller_destination_not_covered",
+            });
+          }
           const choice = selectedShippingChoices[sellerId];
           if (!choice) {
             return res.status(400).json({
@@ -530,11 +540,20 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
             });
           }
           const firstProduct = sellerItems[0].product;
+          const sellerProfile = await sellerVerificationRepository.getProfile(sellerId);
+          const pickupAddress = sellerProfile?.operatingAddress as { postalCode?: string } | undefined;
+          if (!sellerProfile?.country || !pickupAddress?.postalCode) {
+            return res.status(422).json({
+              error: "Verified seller pickup country and postal address are required for carrier delivery.",
+              code: "seller_pickup_address_unavailable",
+            });
+          }
+          const pickupGeocode = geocodePostcode({ postcode: pickupAddress.postalCode, country: sellerProfile.country });
           const pickup = resolveSellerPickupCoordinates({
-            lat: firstProduct.farmerLatitude,
-            lng: firstProduct.farmerLongitude,
+            lat: pickupGeocode.lat,
+            lng: pickupGeocode.lng,
             location: firstProduct.farmerLocation,
-            country: "GB",
+            country: sellerProfile.country,
           });
           const quotes = calculateQuotesFromCoords({
             pickup,
@@ -867,7 +886,16 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
       if (fingerprint !== quote.cartFingerprint) return res.status(409).json({ error: "Cart changed", code: "quote_required" });
       const sellerIds = quoteData.sellerIds ?? [];
       stage = "evaluate_payment_eligibility";
-      const eligibility = await eligibilityService.evaluate(input.provider, quote.currency as "GBP" | "INR", sellerIds, sellerIds.length);
+      const eligibility = await eligibilityService.evaluate(
+        input.provider,
+        quote.currency as "GBP" | "INR",
+        sellerIds,
+        sellerIds.length,
+        {
+          buyerCountry: quoteData.deliveryAddressStruct?.country,
+          paymentMethod: input.simulatedMethod ?? input.provider,
+        },
+      );
       if (!eligibility.eligible) return res.status(409).json({ error: "Payment method unavailable", reasons: eligibility.reasons });
       stage = "load_buyer";
       const user = await authStorage.getUser(userId);

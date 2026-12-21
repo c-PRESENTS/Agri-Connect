@@ -977,6 +977,8 @@ export interface ShipQuote {
   co2Kg: number;
   rating: number;
   notes?: string;
+  routeType?: "domestic" | "cross_border";
+  rateType?: "indicative";
   expiresAt: string;
 }
 

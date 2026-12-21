@@ -10,6 +10,8 @@ import {
 import type { OrderItem } from "@shared/schema";
 import { isAuthenticated } from "../../auth";
 import { storage } from "../../storage";
+import { sellerVerificationRepository } from "../../repositories/seller-verification-repository";
+import { regionalMarketplaceRepository } from "../../repositories/regional-marketplace-repository";
 import {
   buildCheckoutFulfillmentQuotes,
   calculateQuotesFromCoords,
@@ -254,32 +256,46 @@ export function registerCartRoutes(app: Express, deps: CartRouteDeps): void {
       }
 
       const dropLL = geocodePostcode({ postcode: drop.postcode, country: drop.country });
-      const result = Array.from(groups.values()).map((g) => {
-        const pickup = resolveSellerPickupCoordinates({
-          lat: g.farmerLat,
-          lng: g.farmerLng,
-          location: g.farmerLocation,
-          country: "GB",
-        });
-        const refined = calculateQuotesFromCoords({
-          pickup,
-          drop: { lat: dropLL.lat, lng: dropLL.lng, country: drop.country },
-          items: g.items.map((i) => ({ name: i.name, quantity: i.quantity, weightKg: i.weightKg, coldChain: i.coldChain, fragile: i.fragile })),
-        });
+      const result = await Promise.all(Array.from(groups.values()).map(async (g) => {
+        const profile = await sellerVerificationRepository.getProfile(g.farmerId);
+        const pickupAddress = profile?.operatingAddress as { postalCode?: string; country?: string } | undefined;
+        const originCountry = profile?.country?.toUpperCase();
+        const hasPickupAddress = Boolean(originCountry && pickupAddress?.postalCode);
+        const hasDestinationCoverage = await regionalMarketplaceRepository.sellerCanFulfilCountry(g.farmerId, drop.country);
+        const pickupCoords = hasPickupAddress
+          ? geocodePostcode({ postcode: pickupAddress!.postalCode!, country: originCountry })
+          : undefined;
+        const pickup = hasPickupAddress && pickupCoords
+          ? resolveSellerPickupCoordinates({ lat: pickupCoords.lat, lng: pickupCoords.lng, location: g.farmerLocation, country: originCountry })
+          : undefined;
+        const refined = pickup && hasDestinationCoverage
+          ? calculateQuotesFromCoords({
+              pickup,
+              drop: { lat: dropLL.lat, lng: dropLL.lng, country: drop.country },
+              items: g.items.map((i) => ({ name: i.name, quantity: i.quantity, weightKg: i.weightKg, coldChain: i.coldChain, fragile: i.fragile })),
+            })
+          : { weightKg: 0, distanceKm: 0, quotes: [] };
         return {
           farmerId: g.farmerId,
           farmerName: g.farmerName,
-          farmerLocation: pickup.estimated ? "UK regional estimate" : g.farmerLocation,
-          locationEstimated: pickup.estimated,
+          farmerLocation: pickup?.estimated ? "Regional estimate" : g.farmerLocation,
+          locationEstimated: pickup?.estimated ?? false,
           itemCount: g.items.reduce((s, i) => s + i.quantity, 0),
           weightKg: refined.weightKg,
           distanceKm: refined.distanceKm,
           quotes: buildCheckoutFulfillmentQuotes(refined.quotes),
+          unavailableReason: !hasPickupAddress
+            ? "Seller pickup country or postal address is not verified."
+            : !hasDestinationCoverage
+              ? "Seller has no active fulfilment assignment for this destination country."
+            : refined.quotes.length
+              ? undefined
+              : "No active provider confirms this route, service, currency, and product restrictions.",
         };
-      });
+      }));
 
       const totalCheapest = result.reduce((s, g) => s + (g.quotes[0]?.price ?? 0), 0);
-      res.json({ groups: result, totalCheapest, currency: "GBP" });
+      res.json({ groups: result, totalCheapest, currency: "GBP", currencySupport: "GBP only for currently configured live carrier routes" });
     } catch (err) {
       if (handleZod(err, res)) return;
       console.error("[cart/shipping-quotes] error", err);

@@ -12,11 +12,6 @@ import type { CarrierAdapter, CarrierBookingResult } from "./types";
  * Simulation produces a 14-digit numeric tracking number (DPD format) plus
  * a public DPD tracking link.
  */
-function dpdTrackingNumber(shipment: Shipment): string {
-  const digits = (shipment.id.replace(/[^0-9]/g, "") + "00000000000000").slice(0, 14);
-  return digits;
-}
-
 async function callLive(username: string, password: string, shipment: Shipment): Promise<CarrierBookingResult | null> {
   try {
     const auth = Buffer.from(`${username}:${password}`).toString("base64");
@@ -92,7 +87,8 @@ async function callLive(username: string, password: string, shipment: Shipment):
     }
     const json = (await shipmentRes.json()) as { data?: { consignment?: { consignmentNumber?: string }[]; shipmentId?: string } };
     const consignment = json.data?.consignment?.[0];
-    const trackingNumber = consignment?.consignmentNumber || dpdTrackingNumber(shipment);
+    if (!consignment?.consignmentNumber || !json.data?.shipmentId) return null;
+    const trackingNumber = consignment.consignmentNumber;
     return {
       externalId: json.data?.shipmentId || trackingNumber,
       externalTrackingNumber: trackingNumber,
@@ -106,18 +102,6 @@ async function callLive(username: string, password: string, shipment: Shipment):
   }
 }
 
-function simulate(shipment: Shipment): CarrierBookingResult {
-  const trackingNumber = dpdTrackingNumber(shipment);
-  return {
-    externalId: `DPD-SIM-${shipment.id.slice(0, 8).toUpperCase()}`,
-    externalTrackingNumber: trackingNumber,
-    externalTrackingUrl: `https://track.dpdlocal.co.uk/parcels/${trackingNumber}`,
-    labelUrl: `/api/shipments/${shipment.id}/label.pdf`,
-    adapterName: "dpd",
-    live: false,
-  };
-}
-
 export const dpdAdapter: CarrierAdapter = {
   name: "dpd",
   handles: ["dpd"],
@@ -125,10 +109,16 @@ export const dpdAdapter: CarrierAdapter = {
   async bookShipment(shipment) {
     const u = process.env.DPD_API_USERNAME;
     const p = process.env.DPD_API_PASSWORD;
-    if (u && p) {
-      const live = await callLive(u, p, shipment);
-      if (live) return live;
-    }
-    return simulate(shipment);
+    if (!u || !p) throw new Error("DPD booking is unavailable: live credentials are not configured");
+    const live = await callLive(u, p, shipment);
+    if (!live) throw new Error("DPD booking failed; no simulated tracking was created");
+    return live;
+  },
+  capabilities: {
+    originCountries: ["GB"],
+    destinationCountries: ["GB"],
+    services: ["express"],
+    currencies: ["GBP"],
+    coldChain: false,
   },
 };

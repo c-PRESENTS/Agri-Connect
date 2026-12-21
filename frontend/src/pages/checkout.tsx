@@ -45,6 +45,7 @@ interface CartShippingGroup {
   weightKg: number;
   distanceKm: number;
   quotes: ShipQuote[];
+  unavailableReason?: string;
 }
 
 interface CartShippingResponse {
@@ -835,6 +836,7 @@ export default function CheckoutPage() {
                                             ? `${group.farmerName} delivers to your address.`
                                             : "Delivered by a carrier; online prepayment is required."}
                                       </span>
+                                      {quote.rateType === "indicative" && <span className="block text-[11px] font-semibold text-muted-foreground">{quote.routeType === "cross_border" ? "Cross-border" : "Domestic"} indicative estimate; final price and delivery date require carrier confirmation.</span>}
                                     </span>
                                     <span className="text-base sm:text-lg font-black text-primary">
                                       {quote.price === 0
@@ -851,7 +853,7 @@ export default function CheckoutPage() {
                           ) : isFarmerSelected ? (
                             <div className="flex items-start gap-2.5 p-5 text-base font-bold text-destructive">
                               <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
-                              No fulfilment options are available for this farmer.
+                              {group.unavailableReason ?? "No fulfilment options are available for this route."}
                             </div>
                           ) : (
                             <p className="px-5 py-4 text-sm sm:text-base font-bold text-muted-foreground">

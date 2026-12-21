@@ -12,12 +12,6 @@ import type { CarrierAdapter, CarrierBookingResult } from "./types";
  * full UX (tracking events, label download CTA, WhatsApp link-out) can be
  * exercised end-to-end during development.
  */
-function rmTrackingNumber(shipment: Shipment): string {
-  // Royal Mail tracking format: 13 chars · 2 letters + 9 digits + "GB"
-  const digits = (shipment.id.replace(/[^0-9]/g, "") + "000000000").slice(0, 9);
-  return `RM${digits}GB`;
-}
-
 async function callLive(_apiKey: string, shipment: Shipment): Promise<CarrierBookingResult | null> {
   // The real Royal Mail Shipping API requires an account-specific
   // "shippingTemplateId" plus address validation. To avoid blowing up against
@@ -62,8 +56,8 @@ async function callLive(_apiKey: string, shipment: Shipment): Promise<CarrierBoo
     }
     const json = (await res.json()) as { createdOrders?: { trackingNumber?: string; orderIdentifier?: string; labelUrl?: string }[] };
     const created = json.createdOrders?.[0];
-    if (!created) return null;
-    const trackingNumber = created.trackingNumber || rmTrackingNumber(shipment);
+    if (!created?.trackingNumber || !created.orderIdentifier) return null;
+    const trackingNumber = created.trackingNumber;
     return {
       externalId: created.orderIdentifier || trackingNumber,
       externalTrackingNumber: trackingNumber,
@@ -78,28 +72,22 @@ async function callLive(_apiKey: string, shipment: Shipment): Promise<CarrierBoo
   }
 }
 
-function simulate(shipment: Shipment): CarrierBookingResult {
-  const trackingNumber = rmTrackingNumber(shipment);
-  return {
-    externalId: `RM-ORD-${shipment.id.slice(0, 8).toUpperCase()}`,
-    externalTrackingNumber: trackingNumber,
-    externalTrackingUrl: `https://www.royalmail.com/track-your-item#/tracking-results/${trackingNumber}`,
-    labelUrl: `/api/shipments/${shipment.id}/label.pdf`,
-    adapterName: "royal-mail",
-    live: false,
-  };
-}
-
 export const royalMailAdapter: CarrierAdapter = {
   name: "royal-mail",
   handles: ["royal-mail"],
   isLive: () => !!process.env.ROYAL_MAIL_API_KEY,
   async bookShipment(shipment) {
     const apiKey = process.env.ROYAL_MAIL_API_KEY;
-    if (apiKey) {
-      const live = await callLive(apiKey, shipment);
-      if (live) return live;
-    }
-    return simulate(shipment);
+    if (!apiKey) throw new Error("Royal Mail booking is unavailable: live credentials are not configured");
+    const live = await callLive(apiKey, shipment);
+    if (!live) throw new Error("Royal Mail booking failed; no simulated tracking was created");
+    return live;
+  },
+  capabilities: {
+    originCountries: ["GB"],
+    destinationCountries: ["GB"],
+    services: ["standard"],
+    currencies: ["GBP"],
+    coldChain: false,
   },
 };

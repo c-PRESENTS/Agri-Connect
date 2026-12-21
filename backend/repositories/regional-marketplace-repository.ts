@@ -39,6 +39,21 @@ function productKeySql(column: string): string {
 }
 
 export class RegionalMarketplaceRepository {
+  async sellerCanFulfilCountry(sellerId: string, countryCode: string): Promise<boolean> {
+    const result = await pool.query(
+      `SELECT EXISTS (
+         SELECT 1 FROM seller_region_assignments sra
+         JOIN market_regions r ON r.id=sra.region_id AND r.active=true
+         WHERE sra.seller_id=$1 AND r.country_code=$2
+           AND sra.status='active' AND sra.can_fulfil=true
+           AND (sra.effective_at IS NULL OR sra.effective_at<=now())
+           AND (sra.expires_at IS NULL OR sra.expires_at>now())
+       ) AS covered`,
+      [sellerId, countryCode.toUpperCase()],
+    );
+    return result.rows[0]?.covered === true;
+  }
+
   async isProductMarketplaceEligible(productId: string): Promise<boolean> {
     const result = await pool.query(
       `SELECT 1 FROM commerce_products p

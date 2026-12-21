@@ -64,6 +64,19 @@ function providerConfigurationReasons(
   configuration: Record<string, unknown>,
 ): string[] {
   const reasons: string[] = [];
+  const coverageVerifiedAt = Date.parse(String(configuration.coverageVerifiedAt ?? ""));
+  const coverageCurrent = Number.isFinite(coverageVerifiedAt)
+    && coverageVerifiedAt <= Date.now()
+    && coverageVerifiedAt > Date.now() - 365 * 24 * 60 * 60 * 1000;
+  const coverageListsPresent = [
+    configuration.supportedBuyerCountries,
+    configuration.supportedSellerCountries,
+    configuration.supportedPaymentMethods,
+    configuration.supportedCurrencies,
+  ].every((value) => Array.isArray(value) && value.length > 0);
+  if (configuration.countryCoverageApproved !== true || !coverageCurrent || !coverageListsPresent) {
+    reasons.push("provider_country_coverage_unverified");
+  }
   if (
     paymentRuntimeConfig.platformFeeBps > 0 &&
     configuration.platformFeeApproved !== true

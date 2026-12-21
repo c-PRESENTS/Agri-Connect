@@ -6,6 +6,7 @@ import { hasStripeTestSecretKey, hasStripeWebhookSecret } from "./stripe";
 import { hasRazorpayTestCredentials, hasRazorpayWebhookSecret } from "./razorpay";
 import { hasPayPalSandboxCredentials } from "./paypal";
 import { marketplaceSellerVerified } from "../seller-verification/capabilities";
+import { isProviderCountryCapabilityApproved } from "./country-capability";
 
 export interface PaymentEligibility {
   provider: ProviderName;
@@ -21,11 +22,11 @@ export class EligibilityService {
     currency: PaymentCurrency,
     sellerIds: string[],
     allocationCount: number,
-    options: { allowUiPreview?: boolean } = {},
+    options: { allowUiPreview?: boolean; buyerCountry?: string; paymentMethod?: string } = {},
   ): Promise<PaymentEligibility> {
     const reasons: string[] = [];
     const mvpMode = paymentRuntimeConfig.mvpModeEnabled;
-    if (!mvpMode && provider !== "mock" && sellerIds.length) {
+    if (provider !== "mock" && sellerIds.length) {
       const marketplaceVerification = await Promise.all(sellerIds.map((sellerId) => marketplaceSellerVerified(sellerId)));
       if (marketplaceVerification.some((verified) => !verified)) reasons.push("seller_marketplace_verification_required");
     }
@@ -40,6 +41,21 @@ export class EligibilityService {
     }
     if (provider === "mock" && (process.env.NODE_ENV === "production" || paymentRuntimeConfig.mode === "live")) {
       reasons.push("mock_not_available");
+    }
+    if (provider !== "mock") {
+      const countryConfig = await paymentOperationsRepository.getProviderConfig(provider);
+      const config = (countryConfig?.configuration ?? {}) as Record<string, unknown>;
+      const accounts = await paymentOperationsRepository.getSellerPaymentAccounts(provider, sellerIds);
+      if (accounts.length !== sellerIds.length || !accounts.length) reasons.push("seller_payout_country_not_approved");
+      if (accounts.some((account) => !account.country || !isProviderCountryCapabilityApproved({
+        config,
+        buyerCountry: options.buyerCountry,
+        sellerCountry: account.country,
+        currency,
+        paymentMethod: options.paymentMethod ?? provider,
+      }))) {
+        reasons.push("buyer_seller_country_method_currency_not_approved");
+      }
     }
     if (provider === "razorpay" && paymentRuntimeConfig.mode === "sandbox") {
       if (!hasRazorpayTestCredentials()) reasons.push("razorpay_test_credentials_missing");

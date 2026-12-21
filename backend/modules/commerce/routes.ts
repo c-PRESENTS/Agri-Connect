@@ -5,15 +5,19 @@ import { fromZodError } from "zod-validation-error";
 import type { BasicOrderStatus, Order, OrderItem, OrderStatus, ReorderItemResult, ReorderOrderResult, Shipment } from "@shared/schema";
 import { bookShipmentSchema, createOrderSchema, quoteShipmentSchema, reorderOrderSchema } from "@shared/schema";
 import { isAuthenticated } from "../../auth";
+import { requireAdminPermission } from "../../organisations/access";
 import { authStorage } from "../../auth/storage";
 import { buildShipmentBookedEmail, notify, queueOrderConfirmation } from "../../notifications";
 import { getStripe, getWebhookSecret } from "../../payments/stripe";
 import { capturePayPalOrder, createPayPalOrder, getPayPalCapture, refundPayPalCapture, verifyPayPalWebhook } from "../../payments/paypal";
 import { createRazorpayOrder, getRazorpayPayment, refundRazorpayPayment, verifyRazorpayPayment, verifyRazorpayWebhook } from "../../payments/razorpay";
 import { getAdapter } from "../../shipping/adapters";
+import { recordShippingProviderFailure, recordShippingProviderSuccess } from "../../shipping/adapters/health";
 import {
   calculateQuotes,
   calculateQuotesFromCoords,
+  getShippingProviderCoverage,
+  getShippingProviderFailures,
   geocodePostcode,
   isCheckoutFulfillmentPartner,
   rateCardById,
@@ -23,6 +27,8 @@ import {
 import { storage } from "../../storage";
 import { audit } from "../../audit";
 import { paymentRepository } from "../../repositories/payment-repository";
+import { sellerVerificationRepository } from "../../repositories/seller-verification-repository";
+import { regionalMarketplaceRepository } from "../../repositories/regional-marketplace-repository";
 import { refundService } from "../../payments/refund-service";
 
 interface CommerceRouteDeps {
@@ -260,6 +266,18 @@ async function ensureShipmentsForOrderInner(order: Order, origin: string): Promi
     const resolved = await Promise.all(items.map(async (it: OrderItem) => ({ it, product: await storage.getProductForOwner(it.productId) })));
     const firstProduct = resolved.find((r) => r.product)?.product;
     if (!firstProduct) continue;
+    const sellerProfile = await sellerVerificationRepository.getProfile(farmerId);
+    const pickupAddress = sellerProfile?.operatingAddress as { line1?: string; line2?: string; city?: string; postalCode?: string } | undefined;
+    if (!sellerProfile?.country || !pickupAddress?.line1 || !pickupAddress.postalCode || !pickupAddress.city) {
+      console.warn(`[order/auto-ship] verified seller pickup address unavailable for ${farmerId}`);
+      continue;
+    }
+    const originCountry = sellerProfile.country.toUpperCase();
+    if (!await regionalMarketplaceRepository.sellerCanFulfilCountry(farmerId, drop.country)) {
+      console.warn(`[order/auto-ship] no active seller fulfilment assignment for ${farmerId} to ${drop.country}`);
+      continue;
+    }
+    const pickupLL = geocodePostcode({ postcode: pickupAddress.postalCode, country: originCountry });
     const shipItems = resolved
       .filter((r) => r.product)
       .map(({ it, product }) => {
@@ -278,20 +296,14 @@ async function ensureShipmentsForOrderInner(order: Order, origin: string): Promi
         };
       });
 
-    const pickup = resolveSellerPickupCoordinates({
-      lat: firstProduct.farmerLatitude,
-      lng: firstProduct.farmerLongitude,
-      location: firstProduct.farmerLocation,
-      country: "GB",
-    });
+    const pickup = { ...pickupLL, country: originCountry, estimated: false };
     const recomputed = calculateQuotesFromCoords({
       pickup,
       drop: { lat: dropLL.lat, lng: dropLL.lng, country: drop.country },
       items: shipItems,
       service: choice.service,
     });
-    const matched = recomputed.quotes.find((q) => q.partnerId === choice.partnerId && q.service === choice.service)
-      ?? recomputed.quotes[0];
+    const matched = recomputed.quotes.find((q) => q.partnerId === choice.partnerId && q.service === choice.service);
     if (!matched) {
       console.warn(`[order/auto-ship] no eligible quote for farmer ${farmerId} order ${order.id}`);
       continue;
@@ -306,12 +318,13 @@ async function ensureShipmentsForOrderInner(order: Order, origin: string): Promi
         partnerName: matched.partnerName,
         service: matched.service,
         pickup: {
-          name: firstProduct.farmerName,
-          phone: drop.phone, // farmer phone not denormalised; use buyer for callback
-          line1: pickup.estimated ? "UK regional pickup" : firstProduct.farmerLocation || "Farm",
-          city: pickup.estimated ? "Regional pickup" : firstProduct.farmerLocation || "Farm",
-          postcode: "FA RM",
-          country: "GB",
+          name: sellerProfile.legalName,
+          phone: sellerProfile.contactPhone,
+          line1: pickupAddress.line1,
+          line2: pickupAddress.line2,
+          city: pickupAddress.city,
+          postcode: pickupAddress.postalCode,
+          country: originCountry,
           lat: pickup.lat,
           lng: pickup.lng,
         },
@@ -341,6 +354,7 @@ async function ensureShipmentsForOrderInner(order: Order, origin: string): Promi
       try {
         const adapter = getAdapter(matched.partnerId);
         const ref = await adapter.bookShipment(shipment);
+        recordShippingProviderSuccess(matched.partnerId);
         const updated = await storage.setShipmentCarrierRef(shipment.id, ref);
         const finalShipment = updated ?? shipment;
         await storage.addShipmentEvent({
@@ -361,8 +375,16 @@ async function ensureShipmentsForOrderInner(order: Order, origin: string): Promi
         }
         created.push(finalShipment);
       } catch (adapterErr) {
-        console.warn("[order/auto-ship] adapter failed", (adapterErr as Error).message);
-        created.push(shipment);
+        const failure = (adapterErr as Error).message;
+        recordShippingProviderFailure(matched.partnerId, failure);
+        console.warn("[order/auto-ship] live carrier booking failed", failure);
+        await storage.addShipmentEvent({
+          shipmentId: shipment.id,
+          status: shipment.status,
+          location: shipment.pickup.city,
+          note: `Carrier booking failed; no provider tracking is available. ${failure}`,
+          source: "system",
+        }).catch(() => undefined);
       }
     } catch (shipErr) {
       console.warn(`[order/auto-ship] createShipment failed for farmer ${farmerId} on order ${order.id}`, shipErr);
@@ -389,6 +411,14 @@ async function calculateAuthoritativeShipping(
     const products = await Promise.all(farmerItems.map((item) => storage.getProduct(item.productId)));
     const firstProduct = products.find(Boolean);
     if (!firstProduct) throw new Error("Product is no longer available");
+    const sellerProfile = await sellerVerificationRepository.getProfile(farmerId);
+    const pickupAddress = sellerProfile?.operatingAddress as { postalCode?: string } | undefined;
+    if (!sellerProfile?.country || !pickupAddress?.postalCode) throw new Error("Verified seller pickup country and postal address are required");
+    const originCountry = sellerProfile.country.toUpperCase();
+    if (!await regionalMarketplaceRepository.sellerCanFulfilCountry(farmerId, drop.country)) {
+      throw new Error(`Seller has no active fulfilment assignment for destination country ${drop.country}`);
+    }
+    const pickupLL = geocodePostcode({ postcode: pickupAddress.postalCode, country: originCountry });
     const shipItems = farmerItems.map((item, index) => {
       const category = (products[index]?.categoryId || "").toLowerCase();
       return {
@@ -400,7 +430,7 @@ async function calculateAuthoritativeShipping(
       };
     });
     const quotes = calculateQuotesFromCoords({
-      pickup: resolveSellerPickupCoordinates({ lat: firstProduct.farmerLatitude, lng: firstProduct.farmerLongitude, location: firstProduct.farmerLocation, country: "GB" }),
+      pickup: { ...pickupLL, country: originCountry },
       drop: { lat: dropLL.lat, lng: dropLL.lng, country: drop.country },
       items: shipItems,
       service: choice.service,
@@ -1063,11 +1093,23 @@ export function registerCommerceRoutes(app: Express, deps: CommerceRouteDeps): v
     try {
       const input = quoteShipmentSchema.parse(req.body);
       const result = calculateQuotes(input);
-      res.json(result);
+      res.json({
+        ...result,
+        unavailableReason: result.quotes.length
+          ? undefined
+          : "No active provider confirms this route, service, currency, and product restrictions.",
+      });
     } catch (err) {
       if (handleZod(err, res)) return;
       res.status(500).json({ error: "Failed to calculate quotes" });
     }
+  });
+
+  app.get("/api/shipping/operator/provider-coverage", isAuthenticated, requireAdminPermission("logistics.view"), async (_req, res) => {
+    return res.json({
+      providers: getShippingProviderCoverage(),
+      recentFailures: getShippingProviderFailures(),
+    });
   });
 
   app.post("/api/shipping/book", isAuthenticated, async (req, res) => {
@@ -1081,7 +1123,7 @@ export function registerCommerceRoutes(app: Express, deps: CommerceRouteDeps): v
         service: data.service, pickupWindow: data.pickupWindow,
       });
       const partnerId = card?.partnerId ?? recomputed.quotes[0]?.partnerId;
-      const chosen = recomputed.quotes.find((q) => q.partnerId === partnerId) ?? recomputed.quotes[0];
+      const chosen = recomputed.quotes.find((q) => q.partnerId === partnerId && q.service === data.service);
       if (!chosen) return res.status(400).json({ error: "No quote available for this route" });
 
       // Coords for pricing/persistence come from the canonical server-side
@@ -1111,13 +1153,12 @@ export function registerCommerceRoutes(app: Express, deps: CommerceRouteDeps): v
         notifyWhatsapp: data.notifyWhatsapp,
       });
 
-      // Hand off to the carrier adapter (Royal Mail / DPD / mock).
-      // Failures here MUST NOT roll back the shipment — the AGS-tracking
-      // ID and our tracking page still work even if the partner API blips.
+      // Only a real carrier response can create provider tracking information.
       let bookedShip = ship;
       try {
         const adapter = getAdapter(chosen.partnerId);
         const carrierRef = await adapter.bookShipment(ship);
+        recordShippingProviderSuccess(chosen.partnerId);
         const updated = await storage.setShipmentCarrierRef(ship.id, {
           externalId: carrierRef.externalId,
           externalTrackingNumber: carrierRef.externalTrackingNumber,
@@ -1134,7 +1175,21 @@ export function registerCommerceRoutes(app: Express, deps: CommerceRouteDeps): v
           source: "partner_api",
         });
       } catch (adapterErr) {
-        console.warn("[ship/book] adapter failed", (adapterErr as Error).message);
+        const message = (adapterErr as Error).message;
+        recordShippingProviderFailure(chosen.partnerId, message);
+        console.warn("[ship/book] live provider failed", message);
+        await storage.addShipmentEvent({
+          shipmentId: ship.id,
+          status: ship.status,
+          location: `${ship.pickup.city}, ${ship.pickup.country}`,
+          note: `Carrier booking failed; no provider tracking is available. ${message}`,
+          source: "system",
+        }).catch(() => undefined);
+        return res.status(502).json({
+          error: "The carrier could not confirm this booking. No provider tracking was created.",
+          code: "carrier_booking_failed",
+          shipmentId: ship.id,
+        });
       }
 
       // Fire-and-forget notification
