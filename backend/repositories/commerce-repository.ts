@@ -119,8 +119,8 @@ export function invalidateProductCache(): void {
 }
 
 export class CommerceRepository {
-  async seedProducts(products: Product[]): Promise<void> {
-    if (products.length === 0) return;
+  async seedProducts(products: Product[]): Promise<boolean> {
+    if (products.length === 0) return false;
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -144,14 +144,17 @@ export class CommerceRepository {
         [configuredCatalogOwnerEmail()],
       )) as { rows: CatalogOwnerRow[] };
       const owner = ownerResult.rows[0];
-      if (!owner) {
-        throw new Error(`Canonical catalogue owner account was not found: ${configuredCatalogOwnerEmail()}`);
-      }
-      if (owner.account_status !== "active" || (!owner.seller_enabled && owner.role !== "farmer")) {
-        throw new Error(`Canonical catalogue owner is not an active seller: ${configuredCatalogOwnerEmail()}`);
-      }
-      if (!owner.publicly_verified) {
-        throw new Error(`Canonical catalogue owner is not verified: ${configuredCatalogOwnerEmail()}`);
+      const ownerUnavailableReason = !owner
+        ? "configured seller account is missing"
+        : owner.account_status !== "active" || (!owner.seller_enabled && owner.role !== "farmer")
+          ? "configured seller account is not active"
+          : !owner.publicly_verified
+            ? "configured seller account is not verified"
+            : undefined;
+      if (ownerUnavailableReason) {
+        await client.query("ROLLBACK");
+        console.warn(`[catalog] Sample catalog seed skipped: ${ownerUnavailableReason}. Existing product reads remain available.`);
+        return false;
       }
 
       const ownerName =
@@ -187,7 +190,7 @@ export class CommerceRepository {
       );
       if (Number(existingCheck.rows[0]?.matched ?? 0) === products.length) {
         await client.query("COMMIT");
-        return;
+        return true;
       }
 
       const BATCH_SIZE = 200;
@@ -291,6 +294,7 @@ export class CommerceRepository {
       }
       await client.query("COMMIT");
       invalidateProductCache();
+      return true;
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
@@ -477,7 +481,6 @@ export class CommerceRepository {
        JOIN commerce_cart_items ci ON ci.cart_id=c.id
        JOIN commerce_products p ON p.id=ci.product_id
        LEFT JOIN users u ON u.id=p.farmer_id
-       LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
        LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
        WHERE c.user_id=$1
        ORDER BY ci.created_at`,

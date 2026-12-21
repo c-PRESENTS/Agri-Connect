@@ -2484,7 +2484,9 @@ class PersistentCommerceStorage extends MemStorage {
 
   private async ensureCatalog(): Promise<void> {
     if (!this.seedPromise) {
-      this.seedPromise = super.getProducts().then((products) => commerceRepository.seedProducts(products));
+      this.seedPromise = super.getProducts().then(async (products) => {
+        await commerceRepository.seedProducts(products);
+      });
     }
     await this.seedPromise;
   }
