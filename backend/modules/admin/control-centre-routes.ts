@@ -62,6 +62,11 @@ import { changeAdminUserStatus } from "../../organisations/admin-user-service";
 import { recordAdminAuditEvent } from "../../organisations/repository";
 import { authStorage } from "../../auth/storage";
 import { storage } from "../../storage";
+import {
+  inviteOrganisationMember,
+  listOrganisationMembers,
+  updateOrganisationMember,
+} from "../../organisations/organisation-members-service";
 
 const idSchema = z.string().trim().min(1).max(160).regex(/^[A-Za-z0-9._:-]+$/);
 const farmerQuerySchema = z.object({
@@ -148,11 +153,17 @@ function sendError(error: unknown, res: Response) {
   if (error instanceof Error) {
     const known: Record<string, { status: number; message: string }> = {
       ORGANISATION_APPLICATION_TRANSITION_INVALID: { status: 409, message: "The organisation application cannot make that transition" },
-      ORGANISATION_NOT_APPROVED: { status: 422, message: "Settings can only be stored for an approved organisation" },
+      ORGANISATION_NOT_APPROVED: { status: 422, message: "This action requires an approved organization" },
       CONTROL_CENTRE_ACTION_UNSUPPORTED: { status: 405, message: "This action is not supported for the selected resource" },
       CONTROL_CENTRE_RESOURCE_NOT_FOUND: { status: 404, message: "The selected resource was not found" },
       CONTROL_CENTRE_TRANSITION_INVALID: { status: 409, message: "The selected resource cannot make that transition" },
       MARKETPLACE_OPPORTUNITY_NOT_CLAIMABLE: { status: 409, message: "This opportunity is unavailable or the current account is not an eligible regional seller" },
+      ORGANISATION_MEMBER_EXISTS: { status: 409, message: "This account already has an active organization membership" },
+      ORGANISATION_INVITATION_EXISTS: { status: 409, message: "An active invitation already exists for this account" },
+      ORGANISATION_MEMBER_NOT_FOUND: { status: 404, message: "Organization membership not found" },
+      ORGANISATION_ROLE_NOT_FOUND: { status: 404, message: "That role does not belong to this organization" },
+      ORGANISATION_SELF_DEACTIVATION_FORBIDDEN: { status: 403, message: "You cannot deactivate your own organization membership" },
+      ORGANISATION_INVITATION_DELIVERY_FAILED: { status: 503, message: "The invitation was not delivered; no active invitation remains" },
     };
     const match = known[error.message];
     if (match) return res.status(match.status).json({ error: match.message, code: error.message });
@@ -162,6 +173,43 @@ function sendError(error: unknown, res: Response) {
 }
 
 export function registerOrganisationControlCentreRoutes(app: Express) {
+  app.get("/api/admin/organisation-members", isAuthenticated, requireAdminPermission("employees.view"), requirePlatformSuperAdmin, async (_req, res) => {
+    try { return res.json(await listOrganisationMembers()); }
+    catch (error) { return sendError(error, res); }
+  });
+
+  app.post("/api/admin/organisation-members/invitations", isAuthenticated, requireAdminPermission("employees.invite"), requirePlatformSuperAdmin, async (req, res) => {
+    try {
+      const input = z.object({
+        organisationId: idSchema,
+        email: z.string().trim().email().max(320).transform((value) => value.toLowerCase()),
+      }).parse(req.body);
+      return res.status(201).json(await inviteOrganisationMember({
+        ...input,
+        actorUserId: req.session.userId!,
+        membershipId: req.adminAccess?.membership?.id ?? null,
+        requestId: req.get("x-request-id") ?? null,
+      }));
+    } catch (error) { return sendError(error, res); }
+  });
+
+  app.patch("/api/admin/organisation-members/:membershipId", isAuthenticated, requireAdminPermission("employees.manage_permissions"), requirePlatformSuperAdmin, async (req, res) => {
+    try {
+      const input = z.object({
+        status: z.enum(["active", "deactivated"]).optional(),
+        roleId: idSchema.optional(),
+        reason: z.string().trim().min(5).max(500),
+      }).parse(req.body);
+      return res.json(await updateOrganisationMember({
+        membershipId: idSchema.parse(req.params.membershipId),
+        ...input,
+        actorUserId: req.session.userId!,
+        actorMembershipId: req.adminAccess?.membership?.id ?? null,
+        requestId: req.get("x-request-id") ?? null,
+      }));
+    } catch (error) { return sendError(error, res); }
+  });
+
   app.get("/api/organisation/applications/me", isAuthenticated, async (req, res) => {
     try {
       const userId = req.session.userId!;

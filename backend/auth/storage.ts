@@ -11,6 +11,7 @@ export interface IAuthStorage {
   upsertUser(user: UpsertUser): Promise<User>;
   createUser(user: UpsertUser): Promise<User>;
   linkReplitIdentity(id: string, replitId: string): Promise<User | undefined>;
+  markEmailVerified(id: string): Promise<User | undefined>;
   updateProfile(id: string, updates: UpdateProfileInput): Promise<User | undefined>;
   switchAccountMode(id: string, mode: "buyer" | "seller"): Promise<User | undefined>;
   countUsersByRole(role: "buyer" | "farmer" | "logistics" | "admin"): Promise<number>;
@@ -78,6 +79,15 @@ class AuthStorage implements IAuthStorage {
     const [user] = await db
       .update(users)
       .set({ replitId, authMethod: "replit", updatedAt: new Date() })
+      .where(eq(users.id, id))
+      .returning();
+    return user;
+  }
+
+  async markEmailVerified(id: string): Promise<User | undefined> {
+    const [user] = await db
+      .update(users)
+      .set({ emailVerifiedAt: new Date(), updatedAt: new Date() })
       .where(eq(users.id, id))
       .returning();
     return user;

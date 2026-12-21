@@ -114,6 +114,9 @@ async function resolveUser(claims: ReplitClaims, role: "buyer" | "farmer") {
   if (user) {
     // The Replit subject is the stable identity. A user may legitimately
     // change their Replit email, so an old local email must not lock them out.
+    if (!user.emailVerifiedAt) {
+      user = (await authStorage.markEmailVerified(user.id)) ?? user;
+    }
     return user;
   }
 
@@ -123,6 +126,9 @@ async function resolveUser(claims: ReplitClaims, role: "buyer" | "farmer") {
       console.warn("[replit-auth] Replacing stale identity link for verified email");
     }
     user = await authStorage.linkReplitIdentity(user.id, replitId);
+    if (user && !user.emailVerifiedAt) {
+      user = (await authStorage.markEmailVerified(user.id)) ?? user;
+    }
   } else {
     const firstName = stringClaim(claims.given_name);
     const lastName = stringClaim(claims.family_name);

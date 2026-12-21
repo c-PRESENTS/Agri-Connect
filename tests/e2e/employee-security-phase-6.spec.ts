@@ -11,8 +11,9 @@ test.describe("organisation admin portal Phase 6", () => {
     expect(() => inviteEmployeeSchema.parse({ email: "invalid", roleId: "role" })).toThrow();
     expect(employeeOverrideSchema.parse({ permissionCode: "products.view", effect: "deny", reason: "Separation of duties" })).toMatchObject({ effect: "deny" });
     expect(() => passwordResetConfirmSchema.parse({ token: "x".repeat(32), password: "weak-password" })).toThrow();
-    expect(visibleAdminNavigation(["employees.view"]).map((item) => item.path)).toEqual(["/admin/employees", "/admin/roles"]);
-    expect(visibleAdminNavigation(["security.manage"]).map((item) => item.path)).toEqual(["/admin/security"]);
+    expect(visibleAdminNavigation(["employees.view"])).toEqual([]);
+    expect(visibleAdminNavigation(["dashboard.view"]).map((item) => item.path)).toEqual(["/admin/control-centre"]);
+    expect(visibleAdminNavigation(["security.manage"])).toEqual([]);
   });
 
   test("protects every Phase 6 admin API and redirects admin UI to employee sign-in", async ({ page, request }) => {
@@ -83,13 +84,19 @@ test.describe("organisation admin portal Phase 6", () => {
       const message = notifications.readSecurityTestMessage("invitation", email);
       const token = new URL(message!.url).searchParams.get("token")!;
       expect((await service.inspectEmployeeInvitation(token)).email).toBe(email);
-      const accepted = await service.acceptEmployeeInvitation(token, "Phase Six Employee", "StrongPassword123");
+      targetUserId = `phase6-employee-user-${suffix}`;
+      await pool.query(
+        "INSERT INTO users(id,email,auth_method,role,name,profile_complete,account_status,email_verified_at) VALUES($1,$2,'replit','buyer','Phase 6 Employee',true,'active',now())",
+        [targetUserId, email],
+      );
+      await expect(service.acceptEmployeeInvitation(token, actorId)).rejects.toMatchObject({ code: "INVITATION_ACCOUNT_MISMATCH" });
+      const accepted = await service.acceptEmployeeInvitation(token, targetUserId);
       membershipId = accepted.id;
-      targetUserId = accepted.userId;
-      await expect(service.acceptEmployeeInvitation(token)).rejects.toMatchObject({ code: "INVITATION_INVALID" });
+      expect(accepted.userId).toBe(targetUserId);
+      await expect(service.acceptEmployeeInvitation(token, targetUserId)).rejects.toMatchObject({ code: "INVITATION_INVALID" });
       const user = await pool.query("SELECT email_verified_at,password_hash FROM users WHERE id=$1", [targetUserId]);
       expect(user.rows[0].email_verified_at).toBeTruthy();
-      expect(user.rows[0].password_hash).not.toContain("StrongPassword123");
+      expect(user.rows[0].password_hash).toBeNull();
       const selfActor = { ...actor, userId: targetUserId, access: { ...actor.access, role: { id: "role_platform_viewer", code: "viewer", name: "Viewer", scope: "platform", isSuperAdmin: false } } };
       await expect(service.changeEmployeeRole(selfActor, membershipId, { roleId: "role_platform_super_admin", reason: "Attempt self escalation" })).rejects.toMatchObject({ code: "SELF_ESCALATION_FORBIDDEN" });
 

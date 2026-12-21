@@ -267,9 +267,11 @@ app.use((req, res, next) => {
   await setupAuth(app);
   try {
     const bootstrap = await ensureBootstrapSuperAdmins();
-    if (bootstrap.configured > 0) {
+    if (bootstrap.configured !== 1) {
+      console.error("[security] platform admin access disabled; configure exactly one owner account");
+    } else {
       log(
-        `organisation admin bootstrap activated ${bootstrap.activated}/${bootstrap.configured} configured accounts` +
+        `platform owner bootstrap activated ${bootstrap.activated}/${bootstrap.configured} configured account` +
           (bootstrap.missing.length ? `; ${bootstrap.missing.length} account(s) must register first` : ""),
         "security",
       );

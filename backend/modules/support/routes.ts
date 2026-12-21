@@ -3,9 +3,9 @@ import { ZodError } from "zod";
 import { fromZodError } from "zod-validation-error";
 import { supportTicketSchema } from "@shared/schema";
 import { isAuthenticated } from "../../auth";
-import { authStorage } from "../../auth/storage";
 import { storage } from "../../storage";
 import { queueSupportTicketEmails } from "../../notifications";
+import { getPlatformAdminAccess } from "../../organisations/repository";
 
 type SupportRouteDeps = {
   getUserId: (req: Request) => string | undefined;
@@ -67,8 +67,7 @@ export function registerSupportRoutes(app: Express, deps: SupportRouteDeps): voi
   app.get("/api/support/e2e/inbox", isAuthenticated, async (req, res) => {
     try {
       const userId = deps.getUserId(req)!;
-      const user = await authStorage.getUser(userId);
-      if (user?.role !== "admin") return res.status(403).json({ error: "Access denied" });
+      if (!(await getPlatformAdminAccess(userId)).hasAccess) return res.status(403).json({ error: "Access denied" });
       // This service returns ciphertext only; private keys never enter it.
       res.json((await storage.getAllSupportTickets()).filter((ticket) => ticket.encryptedMessage));
     } catch {

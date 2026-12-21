@@ -8,11 +8,10 @@ import { pool } from "../config/db";
 export const PLATFORM_ORGANISATION_ID = "agriconnect-platform";
 export const PLATFORM_SUPER_ADMIN_ROLE_ID = "role_platform_super_admin";
 
-function configuredPlatformOwnerEmail(): string | null {
+export function resolvePlatformOwnerEmail(configuredValue = process.env.ORG_ADMIN_BOOTSTRAP_EMAILS ?? ""): string | null {
   const configured = Array.from(
     new Set(
-      (process.env.ORG_ADMIN_BOOTSTRAP_EMAILS ?? "")
-        .split(",")
+      configuredValue.split(",")
         .map((email) => email.trim().toLowerCase())
         .filter(Boolean),
     ),
@@ -61,7 +60,7 @@ export function resolveAdminPermissions(
 }
 
 export async function getPlatformAdminAccess(userId: string): Promise<AdminAccessContext> {
-  const ownerEmail = configuredPlatformOwnerEmail();
+  const ownerEmail = resolvePlatformOwnerEmail();
   if (!ownerEmail) {
     return { hasAccess: false, organisation: null, membership: null, role: null, permissions: [] };
   }
@@ -86,6 +85,11 @@ export async function getPlatformAdminAccess(userId: string): Promise<AdminAcces
      WHERE m.user_id = $1
         AND lower(u.email) = $3
         AND u.email_verified_at IS NOT NULL
+        AND u.account_status = 'active'
+        AND (SELECT count(*) FROM users configured_owner
+              WHERE lower(configured_owner.email) = $3
+                AND configured_owner.email_verified_at IS NOT NULL
+                AND configured_owner.account_status = 'active') = 1
        AND m.organisation_id = $2
        AND m.status = 'active'
        AND o.status = 'approved'
@@ -226,6 +230,11 @@ export async function ensureBootstrapSuperAdmins(): Promise<{ configured: number
        FROM users u
      WHERE lower(u.email) = $3
        AND u.email_verified_at IS NOT NULL
+       AND u.account_status = 'active'
+       AND (SELECT count(*) FROM users configured_owner
+             WHERE lower(configured_owner.email) = $3
+               AND configured_owner.email_verified_at IS NOT NULL
+               AND configured_owner.account_status = 'active') = 1
        ON CONFLICT (organisation_id, user_id) DO UPDATE SET
          role_id = EXCLUDED.role_id,
          status = 'active',

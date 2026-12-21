@@ -291,6 +291,9 @@ export function AppRoutes() {
       <Route path="/admin/employees">
         <AdminAccessRoute permission="employees.view"><OrganisationControlCentrePage defaultSection="employees" /></AdminAccessRoute>
       </Route>
+      <Route path="/admin/organisation-users">
+        <AdminAccessRoute permission="employees.view"><OrganisationControlCentrePage defaultSection="organisation-users" /></AdminAccessRoute>
+      </Route>
       <Route path="/admin/roles">
         <AdminAccessRoute permission="employees.view"><OrganisationControlCentrePage defaultSection="employees" /></AdminAccessRoute>
       </Route>

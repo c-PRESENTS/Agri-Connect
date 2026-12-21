@@ -7,7 +7,6 @@ const passwordSchema = z.string().min(12).max(128)
   .regex(/[a-z]/, "Password must include a lowercase letter")
   .regex(/[A-Z]/, "Password must include an uppercase letter")
   .regex(/[0-9]/, "Password must include a number");
-
 export const employeeDirectoryQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
@@ -26,8 +25,6 @@ export const inviteEmployeeSchema = z.object({
 export const invitationActionSchema = z.object({ reason: reasonSchema });
 export const acceptEmployeeInvitationSchema = z.object({
   token: z.string().min(32).max(256),
-  name: z.string().trim().min(2).max(120).optional(),
-  password: passwordSchema.optional(),
 });
 
 export const employeeRoleChangeSchema = z.object({

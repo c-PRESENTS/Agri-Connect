@@ -165,29 +165,21 @@ export async function inspectEmployeeInvitation(rawToken: string) {
   return result.rows[0];
 }
 
-export async function acceptEmployeeInvitation(rawToken: string, name?: string, password?: string) {
+export async function acceptEmployeeInvitation(rawToken: string, userId: string) {
   return withTransaction(async (client) => {
     const inviteResult = await client.query(`SELECT * FROM organisation_invitations WHERE token_hash=$1 FOR UPDATE`, [tokenHash(rawToken)]);
     const invitation = inviteResult.rows[0];
     if (!invitation || invitation.accepted_at || invitation.revoked_at || new Date(invitation.expires_at) <= new Date()) {
       throw new EmployeeSecurityError(410, "INVITATION_INVALID", "Invitation is invalid, expired, revoked, or already used.");
     }
-    let userResult = await client.query(`SELECT * FROM users WHERE lower(email)=lower($1) FOR UPDATE`, [invitation.email]);
-    let user = userResult.rows[0];
-    if (!user) {
-      if (!name || !password) throw new EmployeeSecurityError(422, "ACCOUNT_DETAILS_REQUIRED", "Name and a strong password are required for a new account.");
-      const hash = await bcrypt.hash(password, 12);
-      userResult = await client.query(
-        `INSERT INTO users(email,password_hash,auth_method,name,first_name,last_name,role,profile_complete,account_status,email_verified_at)
-         VALUES(lower($1),$2,'password',$3,$4,$5,'buyer',true,'active',now()) RETURNING *`,
-        [invitation.email, hash, name, name.split(/\s+/)[0], name.split(/\s+/).slice(1).join(" ") || null],
-      );
-      user = userResult.rows[0];
-    } else {
-      const updates: string[] = ["email_verified_at=COALESCE(email_verified_at,now())", "updated_at=now()"];
-      const values: unknown[] = [user.id];
-      if (!user.password_hash && password) { values.push(await bcrypt.hash(password, 12)); updates.push(`password_hash=$${values.length}`); }
-      await client.query(`UPDATE users SET ${updates.join(",")} WHERE id=$1`, values);
+    const userResult = await client.query(
+      `SELECT id,email,account_status,email_verified_at FROM users WHERE id=$1 FOR UPDATE`,
+      [userId],
+    );
+    const user = userResult.rows[0];
+    if (!user || user.account_status !== "active" || !user.email_verified_at ||
+        String(user.email).trim().toLowerCase() !== String(invitation.email).trim().toLowerCase()) {
+      throw new EmployeeSecurityError(403, "INVITATION_ACCOUNT_MISMATCH", "Sign in with the verified Replit account that received this invitation.");
     }
     const membership = await client.query(
       `INSERT INTO organisation_memberships(organisation_id,user_id,role_id,status,invited_by,invited_at,accepted_at)
@@ -197,7 +189,11 @@ export async function acceptEmployeeInvitation(rawToken: string, name?: string, 
       [invitation.organisation_id, user.id, invitation.role_id, invitation.invited_by, invitation.created_at],
     );
     await client.query(`UPDATE organisation_invitations SET accepted_at=now() WHERE id=$1`, [invitation.id]);
-    await audit(client, null, { action: "admin.employee_invitation_accepted", targetType: "organisation_membership", targetId: membership.rows[0].id, changes: { invitationId: invitation.id, userId: user.id } });
+    await client.query(
+      `INSERT INTO admin_audit_events(organisation_id,actor_user_id,membership_id,action,target_type,target_id,outcome,changes)
+       VALUES($1,$2,$3,'admin.employee_invitation_accepted','organisation_membership',$3,'success',$4::jsonb)`,
+      [invitation.organisation_id, userId, membership.rows[0].id, JSON.stringify({ invitationId: invitation.id })],
+    );
     return membership.rows[0];
   });
 }

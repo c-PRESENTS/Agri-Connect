@@ -6,6 +6,7 @@ import {
   getTestAccount,
   hasTestAccount,
 } from "./helpers/authenticated-api";
+import { resolvePlatformOwnerEmail } from "../../backend/organisations/repository";
 
 const EXPECTED_PERMISSION_CODES = [
   "dashboard.view",
@@ -107,12 +108,22 @@ async function expectCheckViolation(
 }
 
 test.describe("organisation RBAC foundation", () => {
+  test("requires exactly one configured platform owner", () => {
+    expect(resolvePlatformOwnerEmail("")).toBeNull();
+    expect(resolvePlatformOwnerEmail("owner@example.com,second@example.com")).toBeNull();
+    expect(resolvePlatformOwnerEmail(" owner@example.com ")).toBe("owner@example.com");
+    expect(resolvePlatformOwnerEmail("OWNER@example.com,owner@example.com")).toBe("owner@example.com");
+  });
+
   test("requires an authenticated session for every foundation endpoint", async ({ request }) => {
     const responses = await Promise.all([
       request.get("/api/admin/access"),
       request.get("/api/admin/organisations/current"),
       request.get("/api/admin/roles"),
       request.get("/api/admin/permissions"),
+      request.get("/api/admin/organisation-members"),
+      request.post("/api/admin/organisation-members/invitations", { data: {} }),
+      request.patch("/api/admin/organisation-members/not-a-membership", { data: {} }),
     ]);
 
     for (const response of responses) expect(response.status()).toBe(401);
