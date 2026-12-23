@@ -14,3 +14,11 @@ playwright-report/
 .npm-cache/
 .npm-cache/
 .npm-cache/
+
+# Local environment configuration
+.env
+.env.*
+!.env.example
+
+# Local debug output
+debug.log
