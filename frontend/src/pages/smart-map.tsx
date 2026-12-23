@@ -1235,7 +1235,7 @@ export default function SmartMapPage() {
                       <Button
                         size="sm"
                         className="flex-1 h-8 text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white"
-                        onClick={() => setLocation(`/seller/${farmer.id}`)}
+                        onClick={() => setLocation(`/sellers/${farmer.id}`)}
                       >
                         View Store
                       </Button>
@@ -1365,7 +1365,7 @@ export default function SmartMapPage() {
                         size="sm"
                         variant="outline"
                         className="h-8 px-2.5 text-xs font-bold"
-                        onClick={() => setLocation(`/seller/${marker.sellerId}`)}
+                        onClick={() => setLocation(`/sellers/${marker.sellerId}`)}
                       >
                         Store
                       </Button>
