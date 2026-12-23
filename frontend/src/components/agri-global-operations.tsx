@@ -108,6 +108,7 @@ export type GlobalOperationalSetting = {
   organisationName?: string;
   settingKey: string;
   value: Record<string, unknown>;
+  version?: number;
   updatedAt: string;
 };
 
@@ -372,6 +373,39 @@ export function AgriGlobalOperations({
   });
 
   const canManage = permissions.includes("settings.manage");
+
+  const handleExportCsv = () => {
+    const headers = ["Hub Name", "Code", "Country", "Type", "Latitude", "Longitude", "Sellers", "Products"];
+    const escapeCsv = (value: unknown) => `"${String(value ?? "").replaceAll('"', '""')}"`;
+    const rows = regions.map((region) => [
+      region.name,
+      region.code,
+      region.country,
+      region.type || "Zone",
+      region.latitude,
+      region.longitude,
+      region.sellers,
+      region.products,
+    ]);
+    const csv = [headers, ...rows].map((row) => row.map(escapeCsv).join(",")).join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `agriconnect-regions-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    toast({ title: "CSV exported", description: `Exported ${regions.length} regional hub records.` });
+  };
+
+  const copyText = async (text: string, label = "Text") => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast({ title: `${label} copied` });
+    } catch {
+      toast({ title: "Copy failed", description: "Clipboard access is unavailable.", variant: "destructive" });
+    }
+  };
 
   if (isLoading) {
     return (
@@ -1029,7 +1063,7 @@ export function AgriGlobalOperations({
                             </span>
                           </td>
                           <td className="px-3.5 py-2.5 text-center font-black text-emerald-800 text-sm">
-                            v{setting.version}
+                            {setting.version ? `v${setting.version}` : "—"}
                           </td>
                           <td className="px-3.5 py-2.5 text-right text-xs text-slate-500 font-semibold">
                             {timeAgo(setting.updatedAt)}
@@ -1534,6 +1568,7 @@ export function AgriGlobalOperations({
           </div>
         </Card>
       )}
+    </div>
     </div>
   );
 }

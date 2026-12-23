@@ -792,7 +792,7 @@ export function AgriCategoriesManagement({
                           </button>
                         </div>
                         <h3 className="text-xs font-bold text-slate-900">
-                          <button type="button" onClick={() => setLocation("/products/" + encodeURIComponent(product.id))} className="text-left hover:text-emerald-700 hover:underline">
+                          <button type="button" onClick={() => setLocation(`/products/${encodeURIComponent(product.id)}`)} className="text-left hover:text-emerald-700 hover:underline">
                             {product.title}
                           </button>
                         </h3>
