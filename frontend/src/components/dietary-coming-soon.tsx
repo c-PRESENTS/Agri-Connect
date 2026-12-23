@@ -687,7 +687,6 @@ export function DietaryComingSoon({
                 );
               })}
             </div>
-            </div>
 
             {/* ─── 3. BOTTOM SUMMARY CARDS ─── */}
             <div className="order-3 xl:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-4">

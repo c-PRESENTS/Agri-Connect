@@ -707,9 +707,9 @@ export function AgriGlobalOperations({
             <p className="text-[11px] text-slate-500">
               Changes are server-validated, attributed per organization, and permanently immutably logged in the platform audit trail.
             </p>
-          </div>
+          </CardHeader>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <CardContent className="flex flex-wrap items-center gap-2.5">
             <Button
               variant="outline"
               onClick={async () => {
@@ -735,26 +735,26 @@ export function AgriGlobalOperations({
               <Download className="h-4.5 w-4.5" />
               <span>Export CSV</span>
             </Button>
-          </div>
-        </div>
+          </CardContent>
+        </Card>
 
         {/* Quick Highlights Ribbon */}
-        <div className="mt-3 grid grid-cols-2 gap-2.5 border-t border-white/15 pt-2 text-sm sm:grid-cols-4">
-          <div className="flex items-center gap-2 text-white/90">
+        <div className="col-span-full mt-3 grid grid-cols-2 gap-2.5 border-t border-slate-200 pt-2 text-sm sm:grid-cols-4">
+          <div className="flex items-center gap-2 text-slate-700">
             <Coins className="h-4.5 w-4.5 text-lime-300 shrink-0" />
-            <span>Global Volume: <b className="text-white font-black">{formatCurrency(mapData?.totals.revenue ?? 0, mapData?.currency)}</b></span>
+            <span>Global Volume: <b className="font-black text-slate-900">{formatCurrency(mapData?.totals.revenue ?? 0, mapData?.currency)}</b></span>
           </div>
-          <div className="flex items-center gap-2 text-white/90">
+          <div className="flex items-center gap-2 text-slate-700">
             <Globe className="h-4.5 w-4.5 text-emerald-300 shrink-0" />
-            <span>Sovereign Hubs: <b className="text-white font-black">{regions.length} Active Zones</b></span>
+            <span>Sovereign Hubs: <b className="font-black text-slate-900">{regions.length} Active Zones</b></span>
           </div>
-          <div className="flex items-center gap-2 text-white/90">
+          <div className="flex items-center gap-2 text-slate-700">
             <Users className="h-4.5 w-4.5 text-amber-300 shrink-0" />
-            <span>Verified Producer: <b className="text-white font-black">Harsh Gavand (Mumbai)</b></span>
+            <span>Verified Producer: <b className="font-black text-slate-900">Verified sellers in selected regions</b></span>
           </div>
-          <div className="flex items-center gap-2 text-white/90">
+          <div className="flex items-center gap-2 text-slate-700">
             <SlidersHorizontal className="h-4.5 w-4.5 text-lime-300 shrink-0" />
-            <span>Audited Overrides: <b className="text-white font-black">{operationalSettings.length} Active Rules</b></span>
+            <span>Audited Overrides: <b className="font-black text-slate-900">{operationalSettings.length} Active Rules</b></span>
           </div>
         </div>
       </div>
@@ -1450,7 +1450,15 @@ export function AgriGlobalOperations({
 
               <div className="flex gap-2 pt-1">
                 <Button
-                  disabled={!auditReason.trim() || saveSettingMutation.isPending}
+                  disabled={
+                    !canManage ||
+                    !activeOrganisation ||
+                    !auditReason.trim() ||
+                    !/^[A-Z]{3}$/.test(sourceCurrency) ||
+                    !/^[A-Z]{3}$/.test(targetCurrency) ||
+                    !(Number(exchangeRate) > 0) ||
+                    saveSettingMutation.isPending
+                  }
                   onClick={() =>
                     saveSettingMutation.mutate({
                       organisationId: activeOrganisation,
@@ -1466,7 +1474,13 @@ export function AgriGlobalOperations({
                 </Button>
                 <Button
                   variant="outline"
-                  disabled={!auditReason.trim() || saveSettingMutation.isPending}
+                  disabled={
+                    !canManage ||
+                    !activeOrganisation ||
+                    !auditReason.trim() ||
+                    (shippingFee !== "" && (!Number.isInteger(Number(shippingFee)) || Number(shippingFee) < 0)) ||
+                    saveSettingMutation.isPending
+                  }
                   onClick={() =>
                     saveSettingMutation.mutate({
                       organisationId: activeOrganisation,
@@ -1482,66 +1496,6 @@ export function AgriGlobalOperations({
                 </Button>
               </div>
             </div>
-          </Card>
-
-            {/* Action Buttons */}
-            <div className="flex flex-wrap gap-2.5 pt-2">
-              <Button
-                disabled={
-                  !canManage ||
-                  !activeOrganisation ||
-                  !auditReason ||
-                  !/^[A-Z]{3}$/.test(sourceCurrency) ||
-                  !/^[A-Z]{3}$/.test(targetCurrency) ||
-                  !(Number(exchangeRate) > 0) ||
-                  saveSettingMutation.isPending
-                }
-                onClick={() =>
-                  saveSettingMutation.mutate({
-                    organisationId: activeOrganisation,
-                    settingKey: "currency_conversion",
-                    value: {
-                      type: "currency_conversion",
-                      sourceCurrency,
-                      targetCurrency,
-                      rate: Number(exchangeRate),
-                      enabled: true,
-                    },
-                    reason: auditReason,
-                  })
-                }
-                className="bg-[#078c52] text-white hover:bg-[#067343] h-9 text-xs"
-              >
-                <Coins className="mr-1.5 h-3.5 w-3.5" /> Save Currency Conversion
-              </Button>
-
-              <Button
-                variant="outline"
-                disabled={
-                  !canManage ||
-                  !activeOrganisation ||
-                  !auditReason ||
-                  (shippingFee !== "" && (!Number.isInteger(Number(shippingFee)) || Number(shippingFee) < 0)) ||
-                  saveSettingMutation.isPending
-                }
-                onClick={() =>
-                  saveSettingMutation.mutate({
-                    organisationId: activeOrganisation,
-                    settingKey: "shipping_rule_override",
-                    value: {
-                      type: "shipping_rule_override",
-                      enabled: true,
-                      ...(shippingFee === "" ? {} : { flatFeeMinor: Number(shippingFee) }),
-                    },
-                    reason: auditReason,
-                  })
-                }
-                className="h-9 text-xs border-slate-300 text-slate-700 hover:bg-slate-50"
-              >
-                <Truck className="mr-1.5 h-3.5 w-3.5" /> Save Shipping Override
-              </Button>
-            </div>
-          </CardContent>
         </Card>
 
       </div>
