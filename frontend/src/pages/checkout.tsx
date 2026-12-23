@@ -25,6 +25,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator";
 import { TopNavigation } from "@/components/top-navigation";
 import { useAuth } from "@/hooks/use-auth";
+import { useCheckoutAvailability } from "@/hooks/use-checkout-availability";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { COUNTRIES } from "@/lib/countries";
@@ -32,6 +33,7 @@ import { resolveProductImageForProduct } from "@/lib/product-images";
 import { createCheckoutQuote } from "@/lib/payment-client";
 import type { Cart, SavedAddress, ShipQuote, ShipServiceType } from "@shared/schema";
 import { useCurrency } from "@/contexts/currency-context";
+import { convertCurrencyAmount } from "@/lib/currency";
 import { CheckoutProgress } from "@/components/checkout-progress";
 import { SafeProductImage } from "@/components/safe-product-image";
 
@@ -44,6 +46,7 @@ interface CartShippingGroup {
   weightKg: number;
   distanceKm: number;
   quotes: ShipQuote[];
+  unavailableReason?: string;
 }
 
 interface CartShippingResponse {
@@ -96,8 +99,10 @@ function checkoutErrorMessage(error: Error): string {
 export default function CheckoutPage() {
   const [, navigate] = useLocation();
   const { user, isAuthenticated, isLoading: isAuthLoading } = useAuth();
+  const checkoutStatus = useCheckoutAvailability();
+  const checkoutEnabled = checkoutStatus.data?.enabled === true;
   const { toast } = useToast();
-  const { currency, format } = useCurrency();
+  const { currency, format, rates, ratesStale, ratesUnavailable } = useCurrency();
   const [step, setStep] = useState<1 | 2>(1);
   const [address, setAddress] = useState<Address>({
     fullName: user?.name || "",
@@ -170,14 +175,20 @@ export default function CheckoutPage() {
           ),
     [cart?.items, selectedFarmerIdSet, step],
   );
+  const canEstimateTotal = !ratesStale && !ratesUnavailable &&
+    displayedItems.every((item) => {
+      const sourceCurrency = (item.product.currency ?? "GBP").toUpperCase();
+      return sourceCurrency === currency || (sourceCurrency === "GBP" ? true : Boolean(rates[sourceCurrency]));
+    });
   const subtotal = useMemo(
-    () =>
-      displayedItems.reduce(
-        (sum, item) =>
-          sum + (item.unitPrice ?? item.product.price) * item.quantity,
-        0,
-      ),
-    [displayedItems],
+    () => displayedItems.reduce((sum, item) => {
+      const sourceCurrency = item.product.currency ?? "GBP";
+      const amount = (item.unitPrice ?? item.product.price) * item.quantity;
+      return sum + (canEstimateTotal
+        ? convertCurrencyAmount(amount, sourceCurrency, currency, rates)
+        : amount);
+    }, 0),
+    [canEstimateTotal, currency, displayedItems, rates],
   );
   const shippingTotal = useMemo(() => {
     if (!shippingGroups) return 0;
@@ -193,7 +204,10 @@ export default function CheckoutPage() {
       return sum + (quote?.price ?? 0);
     }, 0);
   }, [shippingChoices, shippingGroups]);
-  const displayedTotal = subtotal + shippingTotal;
+  const displayedTotal = subtotal + (canEstimateTotal
+    ? convertCurrencyAmount(shippingTotal, "GBP", currency, rates)
+    : shippingTotal);
+  const settlementCurrency = currency === "INR" ? "INR" : "GBP";
 
   const shippingQuotes = useMutation({
     mutationFn: async () => {
@@ -449,6 +463,23 @@ export default function CheckoutPage() {
         <div className="flex justify-center py-32">
           <Loader2 className="h-6 w-6 animate-spin text-primary" />
         </div>
+      </div>
+    );
+  }
+
+  if (!checkoutEnabled) {
+    return (
+      <div className="min-h-screen bg-background">
+        <TopNavigation />
+        <main className="mx-auto max-w-2xl px-4 py-20">
+          <div role="status" className="rounded-2xl border border-amber-300 bg-amber-50 p-6 text-center text-amber-950 shadow-sm">
+            <h1 className="text-2xl font-black">Checkout is temporarily unavailable</h1>
+            <p className="mt-3 text-sm leading-6">
+              Payment setup is paused. Your cart is unchanged; you can return to it or keep browsing.
+            </p>
+            <Button className="mt-5" onClick={() => navigate("/cart")}>Return to cart</Button>
+          </div>
+        </main>
       </div>
     );
   }
@@ -825,6 +856,7 @@ export default function CheckoutPage() {
                                             ? `${group.farmerName} delivers to your address.`
                                             : "Delivered by a carrier; online prepayment is required."}
                                       </span>
+                                      {quote.rateType === "indicative" && <span className="block text-[11px] font-semibold text-muted-foreground">{quote.routeType === "cross_border" ? "Cross-border" : "Domestic"} indicative estimate; final price and delivery date require carrier confirmation.</span>}
                                     </span>
                                     <span className="text-base sm:text-lg font-black text-primary">
                                       {quote.price === 0
@@ -841,7 +873,7 @@ export default function CheckoutPage() {
                           ) : isFarmerSelected ? (
                             <div className="flex items-start gap-2.5 p-5 text-base font-bold text-destructive">
                               <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
-                              No fulfilment options are available for this farmer.
+                              {group.unavailableReason ?? "No fulfilment options are available for this route."}
                             </div>
                           ) : (
                             <p className="px-5 py-4 text-sm sm:text-base font-bold text-muted-foreground">
@@ -926,31 +958,36 @@ export default function CheckoutPage() {
                 <div className="space-y-3 text-base">
                   <div className="flex justify-between items-center">
                     <span className="font-bold text-muted-foreground">Subtotal</span>
-                    <span className="font-black text-foreground">{format(subtotal, { includeCode: true })}</span>
+                    <span className="font-black text-foreground">{canEstimateTotal ? format(subtotal, { sourceCurrency: currency, includeCode: true }) : "Local estimate unavailable"}</span>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="font-bold text-muted-foreground">Delivery</span>
-                    <span className="font-black text-foreground">{shippingTotal ? format(shippingTotal, { includeCode: true }) : "—"}</span>
+                    <span className="font-black text-foreground">{shippingTotal ? format(shippingTotal, { sourceCurrency: canEstimateTotal ? currency : "GBP", includeCode: true }) : "—"}</span>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="font-bold text-muted-foreground">Taxes</span>
-                    <span className="text-right text-xs font-bold text-muted-foreground">Included where applicable</span>
+                    <span className="text-right text-xs font-bold text-muted-foreground">Shown after delivery country validation</span>
                   </div>
                   <Separator className="my-2 h-0.5" />
                   <div className="flex justify-between items-center">
                     <span className="font-black text-lg sm:text-xl uppercase tracking-wider text-foreground">Total</span>
-                    <span className="font-black text-2xl text-primary">{format(displayedTotal, { includeCode: true })}</span>
+                    <span className="font-black text-2xl text-primary">{canEstimateTotal ? format(displayedTotal, { sourceCurrency: currency, includeCode: true }) : "Local estimate unavailable"}</span>
                   </div>
                 </div>
-                {currency !== "GBP" && (
+                {currency !== settlementCurrency && canEstimateTotal && (
                   <div className="mt-4 rounded-xl border-2 border-amber-300/80 bg-amber-50 p-4 text-xs sm:text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
                     <p className="font-black text-sm sm:text-base">
-                      Estimated {format(displayedTotal, { includeCode: true })}
+                      Estimated local total: {format(displayedTotal, { sourceCurrency: currency, includeCode: true })}
                     </p>
                     <p className="mt-1 font-bold">
-                      You will be charged £{displayedTotal.toFixed(2)} GBP. Converted prices are estimates.
+                      Checkout will confirm the exact payment amount in {settlementCurrency} before you continue.
                     </p>
                   </div>
+                )}
+                {!canEstimateTotal && displayedItems.length > 0 && (
+                  <p className="mt-4 rounded-xl border bg-muted/40 p-4 text-xs text-muted-foreground">
+                    A local total estimate is unavailable because fresh rates are missing. Listing prices remain in their original currencies; checkout will show the exact supported settlement currency before payment.
+                  </p>
                 )}
                 <div className="mt-4 flex items-start gap-2.5 rounded-xl bg-muted/60 p-4 text-xs sm:text-sm font-bold text-foreground/80 border">
                   <Shield className="mt-0.5 h-5 w-5 shrink-0 text-green-600" />

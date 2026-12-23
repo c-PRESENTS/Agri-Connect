@@ -3,7 +3,8 @@ import type {
 } from "@shared/schema";
 import { getName } from "country-list";
 
-export const SELLER_REQUIREMENTS_VERSION = "2026-08-global-2";
+export const SELLER_REQUIREMENTS_VERSION = "2026-12-jurisdiction-1";
+export const SELLER_VERIFICATION_COUNTRIES = ["GB", "IN"] as const;
 
 type RequirementContext = {
   country: string;
@@ -69,6 +70,13 @@ function indiaRequirements(context: RequirementContext): SellerVerificationRequi
   );
   return [
     {
+      code: "business_registration_number",
+      label: "Business registration number",
+      description: "Registration number for a registered company, partnership, cooperative or nonprofit.",
+      kind: "profile",
+      required: ["company", "partnership", "cooperative", "nonprofit"].includes(context.entityType),
+    },
+    {
       code: "pan",
       label: "PAN",
       description: "Permanent Account Number for the individual or legal entity.",
@@ -123,10 +131,10 @@ function indiaRequirements(context: RequirementContext): SellerVerificationRequi
 function ukRequirements(context: RequirementContext): SellerVerificationRequirement[] {
   return [
     {
-      code: "company_registration",
-      label: "Companies House registration",
-      description: "Company registration number for registered companies and partnerships.",
-      kind: "tax_id",
+      code: "business_registration_number",
+      label: "Companies House registration number",
+      description: "Registration number for a company, partnership or registered nonprofit.",
+      kind: "profile",
       required: ["company", "partnership", "nonprofit"].includes(context.entityType),
     },
     {
@@ -140,46 +148,10 @@ function ukRequirements(context: RequirementContext): SellerVerificationRequirem
     {
       code: "vat",
       label: "VAT registration number",
-      description: "Provide when the seller is VAT registered or legally required to register.",
+      description: "Provide if the business has a VAT registration.",
       kind: "tax_id",
       required: false,
-      condition: "Required when VAT registration applies",
-    },
-  ];
-}
-
-function internationalRequirements(context: RequirementContext): SellerVerificationRequirement[] {
-  const registeredEntity = !["individual", "sole_proprietor"].includes(context.entityType);
-  return [
-    {
-      code: "tax_id",
-      label: "Tax identification number",
-      description: "The seller's national tax identification number, when issued in the selected country.",
-      kind: "tax_id",
-      required: false,
-      condition: "Required when a national tax identifier has been issued",
-    },
-    {
-      code: "vat",
-      label: "VAT / GST registration number",
-      description: "Provide when the seller is registered for VAT, GST or an equivalent consumption tax.",
-      kind: "tax_id",
-      required: false,
-      condition: "Required when VAT or GST registration applies",
-    },
-    {
-      code: "formation_evidence",
-      label: "Business formation evidence",
-      description: "Official incorporation, partnership, cooperative, charity or other business registration evidence.",
-      kind: "document",
-      required: registeredEntity,
-      acceptedDocumentTypes: [
-        "incorporation_certificate",
-        "business_registration_certificate",
-        "partnership_registration",
-        "cooperative_registration",
-        "charity_registration",
-      ],
+      condition: "Only for VAT-registered businesses",
     },
   ];
 }
@@ -190,17 +162,32 @@ export function sellerRequirements(context: RequirementContext): {
   requirements: SellerVerificationRequirement[];
 } {
   const country = context.country.toUpperCase();
-  const supported = Boolean(getName(country));
-  const countryRequirements = !supported
-    ? []
-    : country === "IN"
-      ? indiaRequirements(context)
-      : country === "GB"
-        ? ukRequirements(context)
-        : internationalRequirements(context);
+  const supported = Boolean(getName(country)) && SELLER_VERIFICATION_COUNTRIES.includes(country as typeof SELLER_VERIFICATION_COUNTRIES[number]);
+  const countryRequirements = country === "IN"
+    ? indiaRequirements(context)
+    : country === "GB"
+      ? ukRequirements(context)
+      : [];
+  const version = country === "IN" ? "seller-in-2026-12-1" : country === "GB" ? "seller-gb-2026-12-1" : SELLER_REQUIREMENTS_VERSION;
   return {
     supported,
-    version: SELLER_REQUIREMENTS_VERSION,
-    requirements: [...baseRequirements, ...ownershipRequirement(context.entityType), ...countryRequirements],
+    version,
+    requirements: supported ? [...baseRequirements, ...ownershipRequirement(context.entityType), ...countryRequirements] : [],
   };
+}
+
+export function sellerVerificationProviderAvailability(country: string) {
+  const requirements = sellerRequirements({ country, entityType: "individual" });
+  if (!requirements.supported) {
+    return [{
+      provider: "manual",
+      status: "unavailable" as const,
+      reason: "Seller verification is not configured for this jurisdiction.",
+    }];
+  }
+  return [{
+    provider: "manual",
+    status: "available" as const,
+    reason: "Manual document review is available. No external verification provider is enabled.",
+  }];
 }

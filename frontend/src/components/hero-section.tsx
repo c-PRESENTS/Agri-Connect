@@ -81,7 +81,7 @@ export const HeroSection = memo(function HeroSection({ onBrowse, products, onFar
   });
   const { t } = useTranslation();
   const { user, isAuthenticated } = useAuth();
-  const { location: liveLocation } = useLiveLocation();
+  const { location: liveLocation, isTracking, refresh: refreshLiveLocation } = useLiveLocation();
   const [, navigate] = useLocation();
   const isEmbeddedView = new URLSearchParams(window.location.search).get("embedded") === "1";
   const [heroMapMode, setHeroMapMode] = useState<HeroMapMode>("products");
@@ -523,7 +523,6 @@ export const HeroSection = memo(function HeroSection({ onBrowse, products, onFar
                 onFarmerClick={onFarmerClick}
                 height="100%"
                 initialZoom={6}
-                center={[52.3, -1.0]}
                 showControls={false}
                 showLayerSwitcher={false}
                 tileStyle="satellite"
@@ -583,13 +582,13 @@ export const HeroSection = memo(function HeroSection({ onBrowse, products, onFar
             <div className="relative w-full h-full min-w-0 [container-type:inline-size] rounded-3xl p-1 bg-gradient-to-b from-[#163330] via-[#091a18] to-[#040f0e] border-2 border-[#1a4b44] shadow-[0_0_35px_rgba(4,20,18,0.9),inset_0_1px_1px_rgba(255,255,255,0.15)] flex flex-col overflow-hidden">
 
               {/* Top Notch Header */}
-              <div className="flex items-center justify-between px-3.5 py-2 bg-[#061413]/95 border-b border-[#143d37] z-30 rounded-t-2xl gap-3">
+              <div className="flex flex-wrap items-center justify-between px-2.5 xl:px-3.5 py-2 bg-[#061413]/95 border-b border-[#143d37] z-30 rounded-t-2xl gap-1.5 xl:gap-3">
                 {/* Left Layer Switcher Tabs + Buyers View */}
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <div className="flex items-center gap-1 bg-[#030c0b]/90 p-1 rounded-xl border border-[#143d37]">
                     <button
                       onClick={() => setHeroTileStyle("standard")}
-                      className={`px-3 py-1 rounded-lg text-[10px] xl:text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                      className={`px-2 xl:px-3 py-1 rounded-lg text-[10px] xl:text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer ${
                         heroTileStyle === "standard"
                           ? "bg-amber-400 text-amber-950 shadow-sm font-black"
                           : "bg-emerald-700 text-white shadow-sm hover:bg-emerald-600"
@@ -599,7 +598,7 @@ export const HeroSection = memo(function HeroSection({ onBrowse, products, onFar
                     </button>
                     <button
                       onClick={() => setHeroTileStyle("satellite")}
-                      className={`px-3 py-1 rounded-lg text-[10px] xl:text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                      className={`px-2 xl:px-3 py-1 rounded-lg text-[10px] xl:text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer ${
                         heroTileStyle === "satellite"
                           ? "bg-amber-400 text-amber-950 shadow-sm font-black"
                           : "bg-emerald-700 text-white shadow-sm hover:bg-emerald-600"
@@ -609,7 +608,7 @@ export const HeroSection = memo(function HeroSection({ onBrowse, products, onFar
                     </button>
                     <button
                       onClick={() => setHeroTileStyle("terrain")}
-                      className={`px-3 py-1 rounded-lg text-[10px] xl:text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                      className={`px-2 xl:px-3 py-1 rounded-lg text-[10px] xl:text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer ${
                         heroTileStyle === "terrain"
                           ? "bg-amber-400 text-amber-950 shadow-sm font-black"
                           : "bg-emerald-700 text-white shadow-sm hover:bg-emerald-600"
@@ -621,20 +620,20 @@ export const HeroSection = memo(function HeroSection({ onBrowse, products, onFar
                 </div>
 
                 {/* Center AGRI CONNECT HUD Badge */}
-                <div className="flex items-center justify-center gap-2 px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#0d2a27] via-[#103a35] to-[#0d2a27] border border-[#1b554c] shadow-md shrink-0">
-                  <Leaf className="h-5 w-5 shrink-0 text-emerald-400 fill-emerald-400" />
-                  <span className="text-sm xl:text-base font-black tracking-wider text-emerald-300 uppercase whitespace-nowrap">
+                <div className="flex items-center justify-center gap-1.5 px-2.5 xl:px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#0d2a27] via-[#103a35] to-[#0d2a27] border border-[#1b554c] shadow-md shrink-0">
+                  <Leaf className="h-4 w-4 xl:h-5 xl:w-5 shrink-0 text-emerald-400 fill-emerald-400" />
+                  <span className="text-xs xl:text-base font-black tracking-wider text-emerald-300 uppercase whitespace-nowrap">
                     AGRI CONNECT
                   </span>
                 </div>
 
                 {/* Right Status LEDs */}
-                <div className="flex items-center justify-end gap-2 shrink-0">
-                  <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-950/40 border border-cyan-700/40 text-[10px] font-black tracking-wider text-cyan-300">
+                <div className="flex items-center justify-end gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-cyan-950/40 border border-cyan-700/40 text-[10px] font-black tracking-wider text-cyan-300">
                     <div className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
                     <span>NETWORK</span>
                   </div>
-                  <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/40 border border-emerald-700/40 text-[10px] font-black tracking-wider text-emerald-300">
+                  <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-950/40 border border-emerald-700/40 text-[10px] font-black tracking-wider text-emerald-300">
                     <Zap className="h-3 w-3 text-emerald-400 fill-emerald-400" />
                     <span>POWER</span>
                   </div>
@@ -648,112 +647,43 @@ export const HeroSection = memo(function HeroSection({ onBrowse, products, onFar
                   onFarmerClick={onFarmerClick}
                   height="100%"
                   initialZoom={7}
-                  center={[52.3, -1.0]}
-                  showControls={false}
+                  showControls={true}
                   showLayerSwitcher={false}
                   tileStyle={heroTileStyle}
                   mapOverlays={HERO_MAP_MODES.find(m => m.id === heroMapMode)?.overlays}
                 />
 
-                {/* Animated Glowing Fair-Price Route Lines Overlay */}
-                <svg className="absolute inset-0 w-full h-full pointer-events-none z-[1000]" xmlns="http://www.w3.org/2000/svg">
-                  <defs>
-                    <linearGradient id="routeGlow" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#10b981" stopOpacity="0.85" />
-                      <stop offset="50%" stopColor="#34d399" stopOpacity="1" />
-                      <stop offset="100%" stopColor="#06b6d4" stopOpacity="0.85" />
-                    </linearGradient>
-                    <filter id="neonGlow" x="-20%" y="-20%" width="140%" height="140%">
-                      <feGaussianBlur stdDeviation="3" result="blur" />
-                      <feMerge>
-                        <feMergeNode in="blur" />
-                        <feMergeNode in="SourceGraphic" />
-                      </feMerge>
-                    </filter>
-                  </defs>
-                  {/* Glowing Route Polyline */}
-                  <path
-                    d="M 120 180 Q 220 140 320 210 T 520 200 T 680 160 T 820 220"
-                    fill="none"
-                    stroke="url(#routeGlow)"
-                    strokeWidth="3.5"
-                    filter="url(#neonGlow)"
-                    strokeDasharray="8 4"
-                    className="animate-pulse"
-                  />
-                  {/* Checkpoint Nodes */}
-                  <circle cx="320" cy="210" r="5" fill="#10b981" stroke="#ffffff" strokeWidth="2" />
-                  <circle cx="520" cy="200" r="6" fill="#38bdf8" stroke="#ffffff" strokeWidth="2" />
-                  <circle cx="680" cy="160" r="5" fill="#fbbf24" stroke="#ffffff" strokeWidth="2" />
-                </svg>
+                {/* Bottom Live Location & Full Map HUD Bar */}
+                <div className="absolute bottom-2.5 left-3 right-3 z-[1050] flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+                  <button
+                    type="button"
+                    onClick={refreshLiveLocation}
+                    style={{ backgroundColor: "rgba(7, 25, 23, 0.95)" }}
+                    className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-emerald-400/70 px-3.5 py-1.5 text-xs font-bold text-white shadow-lg backdrop-blur-md transition hover:opacity-95"
+                    title="Track your exact current location"
+                  >
+                    <span className={`h-2 w-2 rounded-full ${isTracking && liveLocation?.source === "device" ? "bg-blue-400 animate-pulse" : "bg-emerald-400"}`} />
+                    <MapPin className="h-3.5 w-3.5 text-emerald-400" />
+                    <span className="max-w-[200px] truncate">
+                      {liveLocation?.label || "Tap to track live location"}
+                    </span>
+                    {liveLocation?.accuracyMeters != null && (
+                      <span className="rounded bg-blue-500/25 px-1.5 py-0.5 text-[10px] font-mono text-blue-200">
+                        ±{Math.round(liveLocation.accuracyMeters)}m
+                      </span>
+                    )}
+                  </button>
 
-                {/* Floating Weather Card (Bottom Left) */}
-                <div className="absolute bottom-12 left-3 z-[1200] bg-[#071917]/95 backdrop-blur-md border border-emerald-700/60 rounded-xl p-2.5 shadow-2xl text-white w-44 pointer-events-auto">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-[9.5px] font-black uppercase tracking-wider text-slate-300">WEATHER</span>
-                    <Sun className="h-4 w-4 text-amber-400" />
-                  </div>
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-xl font-black text-white leading-none">91°F</span>
-                    <span className="text-[10.5px] font-bold text-amber-400">/ 37.1°C</span>
-                    <span className="text-[9px] font-black text-emerald-400 uppercase ml-auto">SUNNY</span>
-                  </div>
-                  <div className="flex items-center justify-between text-[8.5px] text-slate-300 font-bold mt-1.5 pt-1 border-t border-emerald-900/60">
-                    <span className="flex items-center gap-1 text-emerald-400">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> 0 Online
-                    </span>
-                    <span className="flex items-center gap-1 text-amber-400">
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400" /> 0 Needs
-                    </span>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate("/map")}
+                    className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-emerald-400/70 bg-emerald-600/95 px-4 py-1.5 text-xs font-black uppercase tracking-wide text-white shadow-lg transition hover:bg-emerald-500"
+                  >
+                    <Compass className="h-3.5 w-3.5" />
+                    <span>Open Full Live Map</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
                 </div>
-
-                {/* Right-Side Telemetry Panel (Moisture Graph + Soil Analysis) */}
-                <div className="absolute bottom-12 right-3 z-[1200] flex flex-col gap-2 pointer-events-auto">
-                  {/* Moisture Data Widget */}
-                  <div className="bg-[#071917]/95 backdrop-blur-md border border-emerald-700/60 rounded-xl p-2 shadow-2xl text-white w-44">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[8.5px] font-black uppercase tracking-wider text-slate-300">MOISTURE DATA</span>
-                      <Droplets className="h-3 w-3 text-cyan-400" />
-                    </div>
-                    {/* Live SVG Curve Graph */}
-                    <div className="h-10 w-full bg-[#040f0e] rounded-lg p-1 relative overflow-hidden flex items-end">
-                      <svg className="w-full h-full text-emerald-400" viewBox="0 0 100 40" fill="none" preserveAspectRatio="none">
-                        <path d="M0,30 Q15,10 30,25 T60,15 T85,5 T100,20" fill="none" stroke="#10b981" strokeWidth="2" />
-                        <path d="M0,30 Q15,10 30,25 T60,15 T85,5 T100,20 L100,40 L0,40 Z" fill="rgba(16,185,129,0.15)" />
-                      </svg>
-                      <span className="absolute top-1 left-1 text-[7.5px] text-slate-500 font-mono">90%</span>
-                      <span className="absolute bottom-1 right-1 text-[7.5px] text-emerald-300 font-mono font-bold">28.5%</span>
-                    </div>
-                  </div>
-
-                  {/* Soil Analysis Widget */}
-                  <div className="bg-[#071917]/95 backdrop-blur-md border border-emerald-700/60 rounded-xl p-2 shadow-2xl text-white w-44">
-                    <span className="text-[8.5px] font-black uppercase tracking-wider text-slate-300 block mb-1">
-                      SOIL ANALYSIS
-                    </span>
-                    {/* Strata layer representation */}
-                    <div className="h-6 w-full rounded-md overflow-hidden flex flex-col border border-emerald-900/60">
-                      <div className="h-2 bg-emerald-800/80 w-full" />
-                      <div className="h-2 bg-amber-900/80 w-full" />
-                      <div className="h-2 bg-stone-900 w-full" />
-                    </div>
-                    <span className="text-[8px] text-emerald-300 font-bold block mt-1">
-                      Current Moisture: ~3.8% analysis
-                    </span>
-                  </div>
-                </div>
-
-                {/* Bottom Center Status Notch */}
-                <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-[1200] w-max max-w-[calc(100%_-_1rem)] bg-[#071917]/95 border-2 border-emerald-500/80 rounded-full px-5 py-2 text-center shadow-xl flex items-center justify-center gap-2.5">
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-400 animate-pulse" />
-                  <span className="min-w-0 text-base xl:text-lg font-extrabold uppercase leading-snug tracking-[0.06em] text-emerald-200">
-                    AgriConnect AI Powered Map
-                  </span>
-                </div>
-
-
-
               </div>
             </div>
           </motion.div>

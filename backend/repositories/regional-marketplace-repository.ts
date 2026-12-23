@@ -1,4 +1,5 @@
 import { pool } from "../config/db";
+import { invalidateProductCache } from "./commerce-repository";
 import { productPublicVisibilitySql } from "../catalog/product-visibility";
 
 export function normalizeProductKey(value: string): string {
@@ -38,6 +39,21 @@ function productKeySql(column: string): string {
 }
 
 export class RegionalMarketplaceRepository {
+  async sellerCanFulfilCountry(sellerId: string, countryCode: string): Promise<boolean> {
+    const result = await pool.query(
+      `SELECT EXISTS (
+         SELECT 1 FROM seller_region_assignments sra
+         JOIN market_regions r ON r.id=sra.region_id AND r.active=true
+         WHERE sra.seller_id=$1 AND r.country_code=$2
+           AND sra.status='active' AND sra.can_fulfil=true
+           AND (sra.effective_at IS NULL OR sra.effective_at<=now())
+           AND (sra.expires_at IS NULL OR sra.expires_at>now())
+       ) AS covered`,
+      [sellerId, countryCode.toUpperCase()],
+    );
+    return result.rows[0]?.covered === true;
+  }
+
   async isProductMarketplaceEligible(productId: string): Promise<boolean> {
     const result = await pool.query(
       `SELECT 1 FROM commerce_products p
@@ -71,13 +87,15 @@ export class RegionalMarketplaceRepository {
     const row = result.rows[0];
     return row ? { id: row.id, name: row.name, countryCode: row.country_code, distanceKm: Number(row.distance_km) } : null;
   }
-  async getEligibleProductRegions(productIds: string[]): Promise<Map<string, { regionId: string; regionName: string; canFulfil: boolean }>> {
+  async getEligibleProductRegions(productIds: string[]): Promise<Map<string, { regionId: string; regionName: string; canFulfil: boolean; organisationId: string | null; organisationName: string | null }>> {
     if (productIds.length === 0) return new Map();
     const result = await pool.query(
-      `SELECT p.id,r.id AS region_id,r.name AS region_name,sra.can_fulfil
+      `SELECT p.id,r.id AS region_id,r.name AS region_name,sra.can_fulfil,
+              o.id AS organisation_id,o.name AS organisation_name
          FROM commerce_products p
          JOIN market_regions r ON r.id=p.region_id AND r.active=true
          JOIN seller_region_assignments sra ON sra.seller_id=p.farmer_id AND sra.region_id=p.region_id
+         LEFT JOIN organisations o ON o.id=sra.organisation_id AND o.status='approved'
          JOIN users u ON u.id=p.farmer_id
         WHERE p.id=ANY($1::varchar[]) AND sra.status='active' AND sra.can_publish=true
           AND (sra.effective_at IS NULL OR sra.effective_at<=now())
@@ -86,9 +104,15 @@ export class RegionalMarketplaceRepository {
       [productIds],
     );
     return new Map(
-      result.rows.map((row: { id: string; region_id: string; region_name: string; can_fulfil: boolean }) => [
+      result.rows.map((row: { id: string; region_id: string; region_name: string; can_fulfil: boolean; organisation_id: string | null; organisation_name: string | null }) => [
         row.id,
-        { regionId: row.region_id, regionName: row.region_name, canFulfil: row.can_fulfil },
+        {
+          regionId: row.region_id,
+          regionName: row.region_name,
+          canFulfil: row.can_fulfil,
+          organisationId: row.organisation_id ?? null,
+          organisationName: row.organisation_name ?? null,
+        },
       ]),
     );
   }
@@ -282,8 +306,8 @@ export class RegionalMarketplaceRepository {
     return result.rows;
   }
 
-  async getAssignmentForReview(id: string): Promise<{ id: string; organisationId: string | null; regionId: string } | null> {
-    const result = await pool.query("SELECT id,organisation_id AS \"organisationId\",region_id AS \"regionId\" FROM seller_region_assignments WHERE id=$1", [id]);
+  async getAssignmentForReview(id: string): Promise<{ id: string; organisationId: string | null; regionId: string; status: string } | null> {
+    const result = await pool.query("SELECT id,organisation_id AS \"organisationId\",region_id AS \"regionId\",status FROM seller_region_assignments WHERE id=$1", [id]);
     return result.rows[0] ?? null;
   }
 
@@ -300,7 +324,7 @@ export class RegionalMarketplaceRepository {
     return Boolean(result.rows[0]);
   }
 
-  async reviewAssignment(id: string, reviewerId: string, input: Record<string, any>): Promise<Record<string, unknown> | null> {
+  async reviewAssignment(id: string, reviewerId: string, input: Record<string, any>, organisationId?: string): Promise<Record<string, unknown> | null> {
     const enabled = input.status === "active";
     const result = await pool.query(
       `UPDATE seller_region_assignments SET
@@ -308,10 +332,21 @@ export class RegionalMarketplaceRepository {
          approved_at=CASE WHEN $2='active' THEN now() ELSE approved_at END,
          effective_at=CASE WHEN $2='active' THEN now() ELSE effective_at END,
          expires_at=$6,reason=$7,updated_at=now()
-       WHERE id=$1
+        WHERE id=$1
+          AND ($8::varchar IS NULL OR (
+            organisation_id=$8
+            AND EXISTS (
+              SELECT 1 FROM organisation_region_assignments ora
+              JOIN organisations o ON o.id=ora.organisation_id
+              WHERE ora.organisation_id=$8 AND ora.region_id=seller_region_assignments.region_id
+                AND ora.status='active' AND ora.can_approve_sellers=true AND o.status='approved'
+                AND (ora.effective_at IS NULL OR ora.effective_at<=now())
+                AND (ora.expires_at IS NULL OR ora.expires_at>now())
+            )
+          ))
        RETURNING id,seller_id AS "sellerId",organisation_id AS "organisationId",region_id AS "regionId",status,
                  can_publish AS "canPublish",can_fulfil AS "canFulfil",approved_at AS "approvedAt",expires_at AS "expiresAt",reason`,
-      [id, input.status, enabled && input.canPublish, enabled && input.canFulfil, reviewerId, input.expiresAt ? new Date(input.expiresAt) : null, input.reason],
+      [id, input.status, enabled && input.canPublish, enabled && input.canFulfil, reviewerId, input.expiresAt ? new Date(input.expiresAt) : null, input.reason, organisationId ?? null],
     );
     return result.rows[0] ?? null;
   }
@@ -321,6 +356,7 @@ export class RegionalMarketplaceRepository {
       `UPDATE commerce_products SET region_id=$2,product_data=jsonb_set(jsonb_set(product_data,'{regionId}',to_jsonb($2::text),true),'{regionName}',to_jsonb($3::text),true),updated_at=now() WHERE id=$1`,
       [productId, assignment.regionId, assignment.regionName],
     );
+    invalidateProductCache();
   }
 
   async attachOpportunityListing(opportunityId: string, sellerId: string, listingId: string): Promise<boolean> {

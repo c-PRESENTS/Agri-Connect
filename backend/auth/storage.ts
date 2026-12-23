@@ -7,8 +7,11 @@ export interface IAuthStorage {
   getUserByEmail(email: string): Promise<User | undefined>;
   getUserByPhone(phone: string): Promise<User | undefined>;
   getUserByGoogleId(googleId: string): Promise<User | undefined>;
+  getUserByReplitId(replitId: string): Promise<User | undefined>;
   upsertUser(user: UpsertUser): Promise<User>;
   createUser(user: UpsertUser): Promise<User>;
+  linkReplitIdentity(id: string, replitId: string): Promise<User | undefined>;
+  markEmailVerified(id: string): Promise<User | undefined>;
   updateProfile(id: string, updates: UpdateProfileInput): Promise<User | undefined>;
   switchAccountMode(id: string, mode: "buyer" | "seller"): Promise<User | undefined>;
   countUsersByRole(role: "buyer" | "farmer" | "logistics" | "admin"): Promise<number>;
@@ -32,6 +35,11 @@ class AuthStorage implements IAuthStorage {
 
   async getUserByGoogleId(googleId: string): Promise<User | undefined> {
     const [user] = await db.select().from(users).where(eq(users.googleId, googleId));
+    return user;
+  }
+
+  async getUserByReplitId(replitId: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.replitId, replitId));
     return user;
   }
 
@@ -64,6 +72,24 @@ class AuthStorage implements IAuthStorage {
 
   async createUser(userData: UpsertUser): Promise<User> {
     const [user] = await db.insert(users).values(userData).returning();
+    return user;
+  }
+
+  async linkReplitIdentity(id: string, replitId: string): Promise<User | undefined> {
+    const [user] = await db
+      .update(users)
+      .set({ replitId, authMethod: "replit", updatedAt: new Date() })
+      .where(eq(users.id, id))
+      .returning();
+    return user;
+  }
+
+  async markEmailVerified(id: string): Promise<User | undefined> {
+    const [user] = await db
+      .update(users)
+      .set({ emailVerifiedAt: new Date(), updatedAt: new Date() })
+      .where(eq(users.id, id))
+      .returning();
     return user;
   }
 

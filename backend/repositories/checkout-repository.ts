@@ -1,4 +1,5 @@
 import { pool } from "../config/db";
+import { invalidateProductCache } from "./commerce-repository";
 import type { Order } from "@shared/schema";
 import type { ProviderName } from "../payments/types";
 
@@ -133,6 +134,21 @@ export class CheckoutRepository {
           JSON.stringify(input.order), input.order.createdAt,
         ],
       );
+      if (input.order.taxSnapshot) {
+        await client.query(
+          `UPDATE commerce_orders SET tax_jurisdiction=$2,tax_rule_version=$3,tax_basis=$4,
+             tax_rate=$5,tax_currency=$6,tax_status=$7 WHERE id=$1`,
+          [
+            input.order.id,
+            input.order.taxSnapshot.jurisdiction,
+            input.order.taxSnapshot.ruleVersion,
+            input.order.taxSnapshot.basis,
+            input.order.taxSnapshot.rate,
+            input.order.taxSnapshot.currency,
+            input.order.taxSnapshot.status,
+          ],
+        );
+      }
       for (const item of input.order.items) {
         await client.query(
           `INSERT INTO commerce_order_items
@@ -171,6 +187,7 @@ export class CheckoutRepository {
         [attempt.rows[0].id, JSON.stringify({ provider: input.provider, attemptId: attempt.rows[0].id })],
       );
       await client.query("COMMIT");
+      invalidateProductCache();
       return { intentId: intent.rows[0].id, attemptId: attempt.rows[0].id };
     } catch (error) {
       await client.query("ROLLBACK");
@@ -236,6 +253,21 @@ export class CheckoutRepository {
           JSON.stringify(input.order), input.order.createdAt,
         ],
       );
+      if (input.order.taxSnapshot) {
+        await client.query(
+          `UPDATE commerce_orders SET tax_jurisdiction=$2,tax_rule_version=$3,tax_basis=$4,
+             tax_rate=$5,tax_currency=$6,tax_status=$7 WHERE id=$1`,
+          [
+            input.order.id,
+            input.order.taxSnapshot.jurisdiction,
+            input.order.taxSnapshot.ruleVersion,
+            input.order.taxSnapshot.basis,
+            input.order.taxSnapshot.rate,
+            input.order.taxSnapshot.currency,
+            input.order.taxSnapshot.status,
+          ],
+        );
+      }
       for (const item of input.order.items) {
         await client.query(
           `INSERT INTO commerce_order_items
@@ -289,6 +321,7 @@ export class CheckoutRepository {
         );
       }
       await client.query("COMMIT");
+      invalidateProductCache();
       return { orderId: input.order.id, replayed: false };
     } catch (error) {
       await client.query("ROLLBACK");

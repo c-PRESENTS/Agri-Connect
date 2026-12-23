@@ -1,1 +1,9 @@
 - [Schema setup](schema-setup.md) — A fresh development database needs both current Drizzle tables and selected legacy core migrations; avoid blindly replaying overlapping SQL.
+- [Replit identity linking](replit-identity-linking.md) — Link verified Replit emails to existing local users; never replace business-profile IDs or derive application roles from OIDC claims.
+- [Dietary plan integrity](dietary-plan-integrity.md) — Preserve strict diet/cart integrity and validate Dietary UI against its supplied reference rather than approximating it.
+- [Browser-test runtime](browser-test-runtime.md) — A working Replit preview screenshot does not mean the workspace has the browser binary needed by Playwright E2E.
+- [Organization admin access](organization-admin-access.md) — Only the single configured platform owner receives global access; approved staff remain organization-scoped.
+- [Public seller locations](public-seller-locations.md) — Marketplace maps use only seller-approved city/region business pins, never profile or residential coordinates.
+- [Currency settlement snapshots](currency-settlement-snapshots.md) — Display currency can differ from settlement; only fresh provider-backed rates may price a quote, whose settlement currency stays fixed.
+- [Jurisdiction tax policy](jurisdiction-tax-policy.md) — Keep tax fail-closed: preserve UK legacy handling without inventing rates or legal responsibility, and reject destinations without approved rules.
+- [Provider country coverage](provider-country-coverage.md) — Require active, explicit country/service/currency capabilities; never simulate carrier bookings or tracking as real.

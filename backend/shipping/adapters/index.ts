@@ -15,20 +15,8 @@ function mockAdapter(partnerId: string): CarrierAdapter {
     name: `mock-${partnerId}`,
     handles: [partnerId],
     isLive: () => false,
-    async bookShipment(shipment: Shipment): Promise<CarrierBookingResult> {
-      const prefix = partnerId.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4) || "AGS";
-      const digits = (shipment.id.replace(/[^0-9]/g, "") + "0000000000").slice(0, 10);
-      const trackingNumber = `${prefix}${digits}`;
-      return {
-        externalId: `${prefix}-${shipment.id.slice(0, 8).toUpperCase()}`,
-        externalTrackingNumber: trackingNumber,
-        // No public tracking URL for mock — the AgriConnect tracking page
-        // remains the source of truth.
-        externalTrackingUrl: undefined,
-        labelUrl: `/api/shipments/${shipment.id}/label.pdf`,
-        adapterName: `mock-${partnerId}`,
-        live: false,
-      };
+    async bookShipment(_shipment: Shipment): Promise<CarrierBookingResult> {
+      throw new Error(`No live shipping provider is configured for ${partnerId}`);
     },
   };
 }

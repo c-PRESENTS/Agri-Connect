@@ -31,6 +31,7 @@ import {
   listControlCentreOrganisations,
   listControlCentreResources,
   listDataRequests,
+  listApplicantOrganisationApplications,
   listOrganisationApplications,
   mutateControlCentreResource,
   requestAdminBackup,
@@ -65,7 +66,19 @@ import {
 } from "../../organisations/category-explorer-repository";
 import { changeAdminUserStatus } from "../../organisations/admin-user-service";
 import { recordAdminAuditEvent } from "../../organisations/repository";
+import { listUserOrganisationAccess } from "../../organisations/repository";
+import {
+  getOrganisationControlCentreOverview,
+  isAssignedOrganisationRegion,
+} from "../../organisations/organisation-control-centre-repository";
+import { authStorage } from "../../auth/storage";
+import { getServiceReadiness } from "../../integrations/readiness";
 import { storage } from "../../storage";
+import {
+  inviteOrganisationMember,
+  listOrganisationMembers,
+  updateOrganisationMember,
+} from "../../organisations/organisation-members-service";
 
 const idSchema = z.string().trim().min(1).max(160).regex(/^[A-Za-z0-9._:-]+$/);
 const farmerQuerySchema = z.object({
@@ -78,6 +91,15 @@ const farmerQuerySchema = z.object({
 });
 const overviewQuerySchema = z.object({
   days: z.coerce.number().int().refine((value) => [7, 30, 90, 180, 365].includes(value), "Reporting window must be 7, 30, 90, 180, or 365 days").default(30),
+});
+const organisationDashboardQuerySchema = z.object({
+  organisationId: idSchema,
+  country: z.string().trim().length(2).optional(),
+  regionId: idSchema.optional(),
+  currency: z.string().trim().length(3).optional(),
+  language: z.string().trim().min(2).max(20).optional(),
+  timezone: z.string().trim().min(3).max(80).optional(),
+  provider: idSchema.optional(),
 });
 const categoryExplorerQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(100000).default(1),
@@ -128,7 +150,11 @@ function modulePermission(kind: "read" | "manage") {
 }
 
 function requirePlatformSuperAdmin(req: Request, res: Response, next: NextFunction) {
-  if (!req.adminAccess?.role?.isSuperAdmin || req.adminAccess.organisation?.id !== "agriconnect-platform") {
+  const platformMembership = req.adminAccess?.organisation?.id === "agriconnect-platform";
+  if (
+    !platformMembership ||
+    !req.adminAccess?.role?.isSuperAdmin
+  ) {
     return res.status(403).json({ error: "Platform Super Admin access is required", code: "SUPER_ADMIN_REQUIRED" });
   }
   next();
@@ -149,11 +175,17 @@ function sendError(error: unknown, res: Response) {
   if (error instanceof Error) {
     const known: Record<string, { status: number; message: string }> = {
       ORGANISATION_APPLICATION_TRANSITION_INVALID: { status: 409, message: "The organisation application cannot make that transition" },
-      ORGANISATION_NOT_APPROVED: { status: 422, message: "Settings can only be stored for an approved organisation" },
+      ORGANISATION_NOT_APPROVED: { status: 422, message: "This action requires an approved organization" },
       CONTROL_CENTRE_ACTION_UNSUPPORTED: { status: 405, message: "This action is not supported for the selected resource" },
       CONTROL_CENTRE_RESOURCE_NOT_FOUND: { status: 404, message: "The selected resource was not found" },
       CONTROL_CENTRE_TRANSITION_INVALID: { status: 409, message: "The selected resource cannot make that transition" },
       MARKETPLACE_OPPORTUNITY_NOT_CLAIMABLE: { status: 409, message: "This opportunity is unavailable or the current account is not an eligible regional seller" },
+      ORGANISATION_MEMBER_EXISTS: { status: 409, message: "This account already has an active organization membership" },
+      ORGANISATION_INVITATION_EXISTS: { status: 409, message: "An active invitation already exists for this account" },
+      ORGANISATION_MEMBER_NOT_FOUND: { status: 404, message: "Organization membership not found" },
+      ORGANISATION_ROLE_NOT_FOUND: { status: 404, message: "That role does not belong to this organization" },
+      ORGANISATION_SELF_DEACTIVATION_FORBIDDEN: { status: 403, message: "You cannot deactivate your own organization membership" },
+      ORGANISATION_INVITATION_DELIVERY_FAILED: { status: 503, message: "The invitation was not delivered; no active invitation remains" },
     };
     const match = known[error.message];
     if (match) return res.status(match.status).json({ error: match.message, code: error.message });
@@ -163,6 +195,132 @@ function sendError(error: unknown, res: Response) {
 }
 
 export function registerOrganisationControlCentreRoutes(app: Express) {
+  app.get("/api/admin/services", isAuthenticated, requireAdminPermission("dashboard.view"), requirePlatformSuperAdmin, async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try { return res.json(await getServiceReadiness()); }
+    catch { return res.status(503).json({ error: "Service readiness is temporarily unavailable" }); }
+  });
+  app.get("/api/organisation/control-centre/access", isAuthenticated, async (req, res) => {
+    try {
+      const organisations = await listUserOrganisationAccess(req.session.userId!);
+      return res.json({
+        organisations: organisations
+          .filter((entry) => entry.permissions.includes("dashboard.view") || entry.permissions.includes("users.view"))
+          .map(({ organisation, membership, role, permissions, assignedRegions }) => ({
+            organisation,
+            membership,
+            role,
+            permissions,
+            assignedRegions,
+          })),
+      });
+    } catch (error) { return sendError(error, res); }
+  });
+
+  app.get("/api/organisation/control-centre/overview", isAuthenticated, async (req, res) => {
+    try {
+      const input = organisationDashboardQuerySchema.parse(req.query);
+      const scopes = await listUserOrganisationAccess(req.session.userId!);
+      const scope = scopes.find((entry) => entry.organisation.id === input.organisationId);
+      if (!scope) return res.status(403).json({ error: "Active organization membership is required", code: "ORGANISATION_SCOPE_REQUIRED" });
+      if (!scope.permissions.includes("dashboard.view")) {
+        return res.status(403).json({ error: "Organization dashboard permission is required", code: "ORGANISATION_PERMISSION_REQUIRED" });
+      }
+      if (input.regionId && !isAssignedOrganisationRegion(input.regionId, scope.assignedRegions as Array<{ id: string }>)) {
+        return res.status(403).json({ error: "The selected region is not assigned to this organization", code: "ORGANISATION_REGION_SCOPE_REQUIRED" });
+      }
+      if (input.country && !scope.assignedRegions.some((region: Record<string, any>) => region.countryCode === input.country!.toUpperCase())) {
+        return res.status(403).json({ error: "The selected country is not covered by this organization", code: "ORGANISATION_COUNTRY_SCOPE_REQUIRED" });
+      }
+      return res.json(await getOrganisationControlCentreOverview({
+        organisationId: scope.organisation.id,
+        assignedRegions: scope.assignedRegions,
+        filters: {
+          country: input.country?.toUpperCase(),
+          regionId: input.regionId,
+          currency: input.currency?.toUpperCase(),
+          language: input.language,
+          timezone: input.timezone,
+          provider: input.provider,
+        },
+      }));
+    } catch (error) { return sendError(error, res); }
+  });
+
+  app.get("/api/admin/organisation-members", isAuthenticated, requireAdminPermission("employees.view"), requirePlatformSuperAdmin, async (_req, res) => {
+    try { return res.json(await listOrganisationMembers()); }
+    catch (error) { return sendError(error, res); }
+  });
+
+  app.post("/api/admin/organisation-members/invitations", isAuthenticated, requireAdminPermission("employees.invite"), requirePlatformSuperAdmin, async (req, res) => {
+    try {
+      const input = z.object({
+        organisationId: idSchema,
+        email: z.string().trim().email().max(320).transform((value) => value.toLowerCase()),
+      }).parse(req.body);
+      return res.status(201).json(await inviteOrganisationMember({
+        ...input,
+        actorUserId: req.session.userId!,
+        membershipId: req.adminAccess?.membership?.id ?? null,
+        requestId: req.get("x-request-id") ?? null,
+      }));
+    } catch (error) { return sendError(error, res); }
+  });
+
+  app.patch("/api/admin/organisation-members/:membershipId", isAuthenticated, requireAdminPermission("employees.manage_permissions"), requirePlatformSuperAdmin, async (req, res) => {
+    try {
+      const input = z.object({
+        status: z.enum(["active", "deactivated"]).optional(),
+        roleId: idSchema.optional(),
+        reason: z.string().trim().min(5).max(500),
+      }).parse(req.body);
+      return res.json(await updateOrganisationMember({
+        membershipId: idSchema.parse(req.params.membershipId),
+        ...input,
+        actorUserId: req.session.userId!,
+        actorMembershipId: req.adminAccess?.membership?.id ?? null,
+        requestId: req.get("x-request-id") ?? null,
+      }));
+    } catch (error) { return sendError(error, res); }
+  });
+
+  app.get("/api/organisation/applications/me", isAuthenticated, async (req, res) => {
+    try {
+      const userId = req.session.userId!;
+      return res.json({
+        applications: await listApplicantOrganisationApplications(userId),
+      });
+    } catch (error) {
+      return sendError(error, res);
+    }
+  });
+
+  app.post("/api/organisation/applications", isAuthenticated, async (req, res) => {
+    try {
+      const userId = req.session.userId!;
+      const user = await authStorage.getUser(userId);
+      if (!user?.email?.trim()) {
+        return res.status(400).json({ error: "Add an email to your account before applying.", code: "ORGANISATION_EMAIL_REQUIRED" });
+      }
+      const input = z.object({
+        organisationName: z.string().trim().min(2).max(200),
+        region: z.string().trim().max(180).optional(),
+        memberCount: z.coerce.number().int().min(0).max(10_000_000).optional(),
+        primaryCrop: z.string().trim().max(200).optional(),
+        contactPerson: z.string().trim().max(180).optional(),
+      }).parse(req.body);
+      const created = await createOrganisationApplication({
+        ...input,
+        officialEmail: user.email,
+        applicantUserId: userId,
+        contactPerson: input.contactPerson || [user.firstName, user.lastName].filter(Boolean).join(" ") || undefined,
+      });
+      return res.status(201).json({ application: created });
+    } catch (error) {
+      return sendError(error, res);
+    }
+  });
+
   app.get("/api/admin/organisations", isAuthenticated, requireAdminPermission("dashboard.view"), requirePlatformSuperAdmin, async (req, res) => {
     try { return res.json(await listControlCentreOrganisations(req.session.userId!, req.adminAccess?.role?.isSuperAdmin === true)); }
     catch (error) { return sendError(error, res); }

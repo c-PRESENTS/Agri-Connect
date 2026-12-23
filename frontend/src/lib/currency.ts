@@ -3,6 +3,20 @@ export const BASE_CURRENCY = "GBP";
 const digitsCache = new Map<string, number>();
 const formatterCache = new Map<string, Intl.NumberFormat>();
 
+export function resolveDisplayCurrency(
+  requestedCurrency: string,
+  sourceCurrency: string,
+  rates: Record<string, number>,
+  ratesFresh = true,
+): string {
+  const target = requestedCurrency.toUpperCase();
+  const source = sourceCurrency.toUpperCase();
+  if (!ratesFresh) return source;
+  const canConvert = Boolean(rates[target]) &&
+    (source === BASE_CURRENCY || Boolean(rates[source]));
+  return canConvert ? target : source;
+}
+
 export function currencyFractionDigits(currency: string, locale = "en-GB"): number {
   const key = `${currency}_${locale}`;
   const cached = digitsCache.get(key);
@@ -77,4 +91,15 @@ export function formatCurrencyAmount(
   const formatter = getFormatter(currency, locale);
   const formatted = formatter.format(amount);
   return includeCode ? `${formatted}\u00A0·\u00A0${currency}` : formatted;
+}
+
+export function formatCurrencyMinorAmount(
+  amountMinor: string,
+  currency: string,
+  locale = "en",
+): string {
+  const digits = currencyFractionDigits(currency, locale);
+  const amount = Number(amountMinor);
+  if (!Number.isFinite(amount)) return "Price on request";
+  return formatCurrencyAmount(amount / 10 ** digits, currency, locale, true);
 }

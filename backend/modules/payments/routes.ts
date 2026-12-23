@@ -6,11 +6,14 @@ import { authStorage } from "../../auth/storage";
 import { storage } from "../../storage";
 import { checkoutRepository } from "../../repositories/checkout-repository";
 import { paymentRepository } from "../../repositories/payment-repository";
+import { sellerVerificationRepository } from "../../repositories/seller-verification-repository";
+import { regionalMarketplaceRepository } from "../../repositories/regional-marketplace-repository";
 import { eligibilityService } from "../../payments/eligibility-service";
 import { paymentRuntimeConfig } from "../../payments/config";
 import { paymentService } from "../../payments/payment-service";
 import { logPaymentFailure } from "../../payments/security";
 import { pricingService } from "../../payments/pricing-service";
+import { resolveTaxPolicy } from "../../tax/jurisdiction-policy";
 import { reconciliationService } from "../../payments/reconciliation-service";
 import { paymentOperationsRepository } from "../../repositories/payment-operations-repository";
 import { paymentStateService } from "../../payments/payment-state-service";
@@ -19,6 +22,13 @@ import type { Order, OrderItem } from "@shared/schema";
 import type { ShipServiceType } from "@shared/schema";
 import { queueOrderConfirmation } from "../../notifications";
 import { getExchangeRateSnapshot } from "../../currency/exchange-rate-service";
+import {
+  convertCurrencyMinor,
+  currencyMinorDigits,
+  createMoneySnapshot,
+  hasFreshRatesFor,
+  toCurrencyMinor,
+} from "../../currency/money-conversion";
 import {
   calculateQuotesFromCoords,
   geocodePostcode,
@@ -29,6 +39,7 @@ import {
   verifyCheckoutTurnstile,
   type TurnstileVerification,
 } from "../../security/turnstile";
+import { checkoutUnavailableResponse, isCheckoutEnabled, requireCheckoutEnabled } from "../../payments/checkout-availability";
 
 interface PaymentRouteDeps {
   getUserId(req: Request): string | undefined;
@@ -125,6 +136,7 @@ const cartFingerprint = (cart: Awaited<ReturnType<typeof storage.getCart>>) =>
       item.productId,
       item.quantity,
       item.unitPrice ?? item.product.price,
+      item.product.currency ?? "GBP",
       item.product.stock,
     ]),
   );
@@ -154,9 +166,29 @@ type QuoteData = {
     image?: string;
     quantity: number;
     unitPrice: number;
+    currency?: string;
+    originalUnitPriceMinor?: string;
+    originalLineTotalMinor?: string;
+    settlementUnitPriceMinor?: string;
+    settlementLineTotalMinor?: string;
+    appliedRate?: number;
+    rateSource?: string;
+    rateTimestamp?: string;
+    originalMinorDigits?: number;
+    settlementMinorDigits?: number;
     farmerId: string;
     farmerName: string;
   }>;
+  pricingSnapshot?: {
+    settlementCurrency: string;
+    rateBaseCurrency: string;
+    rateSource: string;
+    providerUpdatedAt?: string;
+    fetchedAt: string;
+    stale: boolean;
+    settlementMinorDigits?: number;
+  };
+  taxSnapshot?: Order["taxSnapshot"];
 };
 
 function selectQuotedCart(
@@ -165,6 +197,39 @@ function selectQuotedCart(
 ) {
   const sellerIds = new Set(data.sellerIds ?? []);
   return cart.filter((item) => sellerIds.has(item.product.farmerId));
+}
+
+function orderItemsFromQuote(
+  cart: Awaited<ReturnType<typeof storage.getCart>>,
+  data: QuoteData,
+): OrderItem[] {
+  const snapshotByProduct = new Map((data.items ?? []).map((item) => [item.productId, item]));
+  return cart.map((item) => {
+    const snapshot = snapshotByProduct.get(item.productId);
+    const originalCurrency = (snapshot?.currency ?? item.product.currency ?? "GBP").toUpperCase();
+    const originalPrice = snapshot?.unitPrice ?? item.unitPrice ?? item.product.price;
+    const settlementCurrency = data.pricingSnapshot?.settlementCurrency ?? originalCurrency;
+    const settlementPrice = snapshot?.settlementUnitPriceMinor
+      ? Number(snapshot.settlementUnitPriceMinor) / 10 ** currencyMinorDigits(settlementCurrency)
+      : originalPrice;
+    return {
+      productId: item.productId,
+      productName: item.product.name,
+      productImage: item.product.images?.[0],
+      quantity: item.quantity,
+      price: settlementPrice,
+      originalPrice,
+      originalCurrency,
+      settlementLineTotalMinor: snapshot?.settlementLineTotalMinor,
+      appliedRate: snapshot?.appliedRate,
+      rateSource: snapshot?.rateSource,
+      rateTimestamp: snapshot?.rateTimestamp,
+      originalMinorDigits: snapshot ? currencyMinorDigits(originalCurrency) : undefined,
+      settlementMinorDigits: snapshot ? currencyMinorDigits(settlementCurrency) : undefined,
+      farmerId: item.product.farmerId,
+      farmerName: item.product.farmerName,
+    };
+  });
 }
 
 function serializeQuote(quote: Awaited<ReturnType<typeof paymentRepository.getQuote>>) {
@@ -178,6 +243,8 @@ function serializeQuote(quote: Awaited<ReturnType<typeof paymentRepository.getQu
     shippingMinor: quote.shippingMinor.toString(),
     platformFeeMinor: quote.platformFeeMinor.toString(),
     totalMinor: quote.totalMinor.toString(),
+    pricingSnapshot: data.pricingSnapshot,
+    taxSnapshot: data.taxSnapshot,
     expiresAt: quote.expiresAt,
     items: data.items ?? [],
     deliveryAddress: data.deliveryAddress,
@@ -235,7 +302,16 @@ async function cashEligibility(quote: NonNullable<Awaited<ReturnType<typeof paym
 }
 
 export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): void {
+  app.get("/api/checkout/status", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      enabled: isCheckoutEnabled(),
+      message: "Checkout is temporarily unavailable. You can keep browsing and save items in your cart.",
+    });
+  });
+
   app.get("/api/payments/methods", isAuthenticated, async (req, res) => {
+    if (!isCheckoutEnabled()) return res.status(503).json(checkoutUnavailableResponse());
     try {
       const userId = deps.getUserId(req)!;
       const quoteId = z.string().uuid().parse(req.query.quoteId);
@@ -264,6 +340,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
         currency,
         sellerIds,
         sellerIds.length,
+        { buyerCountry: data.deliveryAddressStruct?.country, paymentMethod: "card" },
       );
       const razorpay = simulatedCard
         ? stripe
@@ -272,6 +349,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
             currency,
             sellerIds,
             sellerIds.length,
+            { buyerCountry: data.deliveryAddressStruct?.country, paymentMethod: "razorpay" },
           );
       const paypal = simulatedCard
         ? stripe
@@ -280,6 +358,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
             currency,
             sellerIds,
             sellerIds.length,
+            { buyerCountry: data.deliveryAddressStruct?.country, paymentMethod: "paypal" },
           );
       const cash =
         paymentRuntimeConfig.mvpModeEnabled || currency === "GBP"
@@ -328,7 +407,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
     }
   });
 
-  app.post("/api/checkout/quotes", isAuthenticated, async (req, res) => {
+  app.post("/api/checkout/quotes", isAuthenticated, requireCheckoutEnabled, async (req, res) => {
     try {
       const userId = deps.getUserId(req)!;
       const input = quoteSchema.parse(req.body);
@@ -364,20 +443,85 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
           sellerIds: missingChoiceSellerIds,
         });
       }
-      if (selectedCart.some((item) => (item.product.currency ?? "GBP") !== "GBP")) {
-        return res.status(400).json({ error: "Online checkout currently supports GBP products only" });
-      }
       const currency = input.currency ?? paymentRuntimeConfig.defaultCurrency;
+      if (!paymentRuntimeConfig.supportedCurrencies.includes(currency)) {
+        return res.status(400).json({
+          error: `Checkout settlement in ${currency} is not enabled.`,
+          code: "unsupported_settlement_currency",
+        });
+      }
       const availability = await storage.validateCart(selectedCart.map((item) => ({ productId: item.productId, quantity: item.quantity })));
       if (!availability.ok) return res.status(409).json({ error: "Cart availability changed", issues: availability.issues });
       if (selectedCart.some((item) => item.product.farmerId === userId)) {
         return res.status(400).json({ error: "You cannot order your own product" });
       }
-      const rawSubtotal = selectedCart.reduce(
-        (sum, item) =>
-          sum + (item.unitPrice ?? item.product.price) * item.quantity,
-        0,
-      );
+      const rateSnapshot = await getExchangeRateSnapshot();
+      const sourceCurrencies = selectedCart.map((item) => (item.product.currency ?? "GBP").toUpperCase());
+      const needsVerifiedRates =
+        currency !== "GBP" || sourceCurrencies.some((sourceCurrency) => sourceCurrency !== "GBP");
+      if (
+        needsVerifiedRates &&
+        !hasFreshRatesFor(rateSnapshot, [...sourceCurrencies, currency, "GBP"])
+      ) {
+        return res.status(503).json({
+          error: "Fresh provider-backed exchange rates are unavailable for this checkout. Try again when rates refresh.",
+          code: "exchange_rates_unavailable",
+        });
+      }
+      const rateTable = rateSnapshot.rates;
+      let convertedSubtotalMinor = BigInt(0);
+      const quotedItems: NonNullable<QuoteData["items"]> = [];
+      try {
+        for (const item of selectedCart) {
+          const sourceCurrency = (item.product.currency ?? "GBP").toUpperCase();
+          const unitPrice = item.unitPrice ?? item.product.price;
+          const originalUnitPriceMinor = toCurrencyMinor(unitPrice, sourceCurrency);
+          const originalLineTotalMinor = originalUnitPriceMinor * BigInt(item.quantity);
+          const lineSnapshot = createMoneySnapshot(
+            originalLineTotalMinor,
+            sourceCurrency,
+            currency,
+            rateTable,
+            rateSnapshot.provider,
+            rateSnapshot.providerUpdatedAt,
+          );
+          const unitSnapshot = createMoneySnapshot(
+            originalUnitPriceMinor,
+            sourceCurrency,
+            currency,
+            rateTable,
+            rateSnapshot.provider,
+            rateSnapshot.providerUpdatedAt,
+          );
+          const settlementLineTotalMinor =
+            BigInt(unitSnapshot.settlementAmountMinor) * BigInt(item.quantity);
+          convertedSubtotalMinor += settlementLineTotalMinor;
+          quotedItems.push({
+            productId: item.productId,
+            name: item.product.name,
+            image: item.product.images?.[0],
+            quantity: item.quantity,
+            unitPrice,
+            currency: sourceCurrency,
+            originalUnitPriceMinor: originalUnitPriceMinor.toString(),
+            originalLineTotalMinor: originalLineTotalMinor.toString(),
+            settlementUnitPriceMinor: unitSnapshot.settlementAmountMinor,
+            settlementLineTotalMinor: settlementLineTotalMinor.toString(),
+            appliedRate: lineSnapshot.appliedRate,
+            rateSource: lineSnapshot.rateSource,
+            rateTimestamp: lineSnapshot.rateTimestamp,
+            originalMinorDigits: lineSnapshot.originalMinorDigits,
+            settlementMinorDigits: lineSnapshot.settlementMinorDigits,
+            farmerId: item.product.farmerId,
+            farmerName: item.product.farmerName,
+          });
+        }
+      } catch (error) {
+        return res.status(503).json({
+          error: error instanceof Error ? error.message : "A verified exchange rate is unavailable for this checkout.",
+          code: "exchange_rate_unavailable",
+        });
+      }
       let shippingMinor: bigint;
       if (input.shippingChoices && input.deliveryAddressStruct) {
         const drop = geocodePostcode({
@@ -392,6 +536,12 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
         }
         let shippingPence = 0;
         for (const [sellerId, sellerItems] of Array.from(bySeller.entries())) {
+          if (!await regionalMarketplaceRepository.sellerCanFulfilCountry(sellerId, input.deliveryAddressStruct.country)) {
+            return res.status(422).json({
+              error: "Seller has no active fulfilment assignment for this destination country.",
+              code: "seller_destination_not_covered",
+            });
+          }
           const choice = selectedShippingChoices[sellerId];
           if (!choice) {
             return res.status(400).json({
@@ -400,11 +550,20 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
             });
           }
           const firstProduct = sellerItems[0].product;
+          const sellerProfile = await sellerVerificationRepository.getProfile(sellerId);
+          const pickupAddress = sellerProfile?.operatingAddress as { postalCode?: string } | undefined;
+          if (!sellerProfile?.country || !pickupAddress?.postalCode) {
+            return res.status(422).json({
+              error: "Verified seller pickup country and postal address are required for carrier delivery.",
+              code: "seller_pickup_address_unavailable",
+            });
+          }
+          const pickupGeocode = geocodePostcode({ postcode: pickupAddress.postalCode, country: sellerProfile.country });
           const pickup = resolveSellerPickupCoordinates({
-            lat: firstProduct.farmerLatitude,
-            lng: firstProduct.farmerLongitude,
+            lat: pickupGeocode.lat,
+            lng: pickupGeocode.lng,
             location: firstProduct.farmerLocation,
-            country: "GB",
+            country: sellerProfile.country,
           });
           const quotes = calculateQuotesFromCoords({
             pickup,
@@ -430,45 +589,54 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
         shippingMinor =
           input.deliveryMethod === "express"
             ? BigInt(599)
-            : input.deliveryMethod === "pickup" || rawSubtotal >= 30
+              : input.deliveryMethod === "pickup" || Number(convertCurrencyMinor(convertedSubtotalMinor, currency, "GBP", rateTable)) / 10 ** currencyMinorDigits("GBP") >= 30
               ? BigInt(0)
               : BigInt(499);
       }
-      const basePricing = pricingService.quote(
-        selectedCart,
-        "GBP",
-        shippingMinor,
-        paymentRuntimeConfig.platformFeeBps,
-      );
-      let pricing = basePricing;
-      if (currency === "INR") {
-        const snapshot = await getExchangeRateSnapshot();
-        const inrRate = snapshot.rates.INR;
-        if (!Number.isFinite(inrRate) || inrRate <= 0) {
-          return res.status(503).json({
-            error: "INR checkout is temporarily unavailable because the exchange rate could not be verified",
-          });
-        }
-        const convertMinor = (amountMinor: string) =>
-          BigInt(Math.round(Number(amountMinor) * inrRate));
-        const subtotalMinor = convertMinor(basePricing.subtotal.amountMinor);
-        const taxMinor = convertMinor(basePricing.tax.amountMinor);
-        const shippingInrMinor = convertMinor(basePricing.shipping.amountMinor);
-        const platformFeeMinor = convertMinor(basePricing.platformFee.amountMinor);
-        const totalMinor =
-          subtotalMinor + taxMinor + shippingInrMinor + platformFeeMinor;
-        const money = (amountMinor: bigint) => ({
-          currency: "INR" as const,
-          amountMinor: amountMinor.toString(),
+      let settlementShippingMinor: bigint;
+      try {
+        settlementShippingMinor = convertCurrencyMinor(shippingMinor, "GBP", currency, rateTable);
+      } catch (error) {
+        return res.status(503).json({
+          error: error instanceof Error ? error.message : "A verified shipping conversion is unavailable.",
+          code: "exchange_rate_unavailable",
         });
-        pricing = {
-          subtotal: money(subtotalMinor),
-          tax: money(taxMinor),
-          shipping: money(shippingInrMinor),
-          platformFee: money(platformFeeMinor),
-          total: money(totalMinor),
-        };
       }
+      const sellerProfiles = await Promise.all(
+        Array.from(new Set(selectedCart.map((item) => item.product.farmerId)))
+          .map((sellerId) => sellerVerificationRepository.getProfile(sellerId)),
+      );
+      const taxResolution = resolveTaxPolicy({
+        sellerCountries: sellerProfiles.flatMap((profile) => profile?.country ? [profile.country] : []),
+        destinationCountry: input.deliveryAddressStruct?.country,
+        productCategories: selectedCart.map((item) => item.product.categoryId),
+        transactionType: "goods",
+      }, currency, BigInt(0));
+      if (!taxResolution.supported) {
+        return res.status(422).json({
+          error: taxResolution.reason,
+          code: taxResolution.code,
+          jurisdiction: taxResolution.jurisdiction,
+          tax: { status: "unsupported" },
+        });
+      }
+      const taxSnapshot = taxResolution.snapshot;
+      const pricing = pricingService.quoteFromMinorAmounts(
+        convertedSubtotalMinor,
+        currency,
+        settlementShippingMinor,
+        paymentRuntimeConfig.platformFeeBps,
+        BigInt(taxSnapshot.amountMinor),
+      );
+      const pricingSnapshot = {
+        settlementCurrency: currency,
+        settlementMinorDigits: currencyMinorDigits(currency),
+        rateBaseCurrency: rateSnapshot.baseCurrency,
+        rateSource: needsVerifiedRates ? rateSnapshot.provider : "identity",
+        providerUpdatedAt: rateSnapshot.providerUpdatedAt,
+        fetchedAt: rateSnapshot.fetchedAt,
+        stale: rateSnapshot.stale,
+      };
       const sellerIds = requestedSellerIds;
       const fingerprint = cartFingerprint(selectedCart);
       const expiresAt = new Date(Date.now() + paymentRuntimeConfig.quoteTtlMinutes * 60_000);
@@ -499,15 +667,9 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
           shippingChoices: selectedShippingChoices,
           deliveryAddressStruct: input.deliveryAddressStruct,
           deliveryAddress,
-          items: selectedCart.map((item) => ({
-            productId: item.productId,
-            name: item.product.name,
-            image: item.product.images?.[0],
-            quantity: item.quantity,
-            unitPrice: item.unitPrice ?? item.product.price,
-            farmerId: item.product.farmerId,
-            farmerName: item.product.farmerName,
-          })),
+          items: quotedItems,
+          pricingSnapshot,
+          taxSnapshot,
         },
         expiresAt,
       });
@@ -547,7 +709,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
     }
   });
 
-  app.post("/api/checkout/cash-orders", isAuthenticated, async (req, res) => {
+  app.post("/api/checkout/cash-orders", isAuthenticated, requireCheckoutEnabled, async (req, res) => {
     let stage = "validate_request";
     try {
       const userId = deps.getUserId(req)!;
@@ -630,15 +792,10 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
         buyerId: userId,
         buyerName: user?.name || user?.email || "Buyer",
         buyerEmail: user?.email ?? undefined,
-        items: selectedCart.map((item) => ({
-          productId: item.productId,
-          productName: item.product.name,
-          productImage: item.product.images?.[0],
-          quantity: item.quantity,
-          price: item.unitPrice ?? item.product.price,
-          farmerId: item.product.farmerId,
-          farmerName: item.product.farmerName,
-        })),
+        items: orderItemsFromQuote(selectedCart, data),
+        currency: quote.currency,
+        pricingSnapshot: data.pricingSnapshot,
+        taxSnapshot: data.taxSnapshot,
         status: "order_placed",
         statusHistory: [{
           status: "order_placed",
@@ -689,7 +846,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
     }
   });
 
-  app.post("/api/checkout/intents", isAuthenticated, async (req, res) => {
+  app.post("/api/checkout/intents", isAuthenticated, requireCheckoutEnabled, async (req, res) => {
     let stage = "validate_request";
     try {
       const userId = deps.getUserId(req)!;
@@ -739,7 +896,16 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
       if (fingerprint !== quote.cartFingerprint) return res.status(409).json({ error: "Cart changed", code: "quote_required" });
       const sellerIds = quoteData.sellerIds ?? [];
       stage = "evaluate_payment_eligibility";
-      const eligibility = await eligibilityService.evaluate(input.provider, quote.currency as "GBP" | "INR", sellerIds, sellerIds.length);
+      const eligibility = await eligibilityService.evaluate(
+        input.provider,
+        quote.currency as "GBP" | "INR",
+        sellerIds,
+        sellerIds.length,
+        {
+          buyerCountry: quoteData.deliveryAddressStruct?.country,
+          paymentMethod: input.simulatedMethod ?? input.provider,
+        },
+      );
       if (!eligibility.eligible) return res.status(409).json({ error: "Payment method unavailable", reasons: eligibility.reasons });
       stage = "load_buyer";
       const user = await authStorage.getUser(userId);
@@ -748,15 +914,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
       if (!deliveryAddress) {
         return res.status(409).json({ error: "Checkout quote is incomplete", code: "quote_required" });
       }
-      const items: OrderItem[] = selectedCart.map((item) => ({
-        productId: item.productId,
-        productName: item.product.name,
-        productImage: item.product.images?.[0],
-        quantity: item.quantity,
-        price: item.unitPrice ?? item.product.price,
-        farmerId: item.product.farmerId,
-        farmerName: item.product.farmerName,
-      }));
+      const items = orderItemsFromQuote(selectedCart, quoteData);
       const order: Order = {
         id: randomUUID(),
         orderNumber: orderNumber(),
@@ -764,6 +922,9 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
         buyerName: user?.name || user?.email || "Buyer",
         buyerEmail: user?.email ?? undefined,
         items,
+        currency: quote.currency,
+        pricingSnapshot: quoteData.pricingSnapshot,
+        taxSnapshot: quoteData.taxSnapshot,
         status: "order_placed",
         statusHistory: [{ status: "order_placed", timestamp: now.toISOString(), note: "Awaiting verified payment" }],
         subtotal: Number(quote.subtotalMinor) / 100,
@@ -811,32 +972,29 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
       );
       const sellerSubtotals = sellerIds.map((sellerId) => ({
         sellerId,
-        subtotalMinor: BigInt(
-          Math.round(
-            selectedCart
-              .filter((item) => item.product.farmerId === sellerId)
-              .reduce(
-                (sum, item) =>
-                  sum + (item.unitPrice ?? item.product.price) * item.quantity,
-                0,
-              ) * 100,
-          ),
-        ),
+        subtotalMinor: (quoteData.items ?? [])
+          .filter((item) => selectedCart.some((cartItem) =>
+            cartItem.productId === item.productId && cartItem.product.farmerId === sellerId))
+          .reduce((sum, item) => sum + BigInt(item.settlementLineTotalMinor ?? "0"), BigInt(0)),
       }));
-      const subtotalTotal = sellerSubtotals.reduce(
-        (total, allocation) => total + allocation.subtotalMinor,
+      const allocationWeights = sellerSubtotals.map((allocation) =>
+        allocation.subtotalMinor > BigInt(0) ? allocation.subtotalMinor : BigInt(1),
+      );
+      const subtotalTotal = allocationWeights.reduce(
+        (total, weight) => total + weight,
         BigInt(0),
       );
       let allocatedTotal = BigInt(0);
       let allocatedFee = BigInt(0);
       const allocations = sellerSubtotals.map((allocation, index) => {
         const last = index === sellerSubtotals.length - 1;
+        const weight = allocationWeights[index];
         const amountMinor = last
           ? quote.totalMinor - allocatedTotal
-          : (quote.totalMinor * allocation.subtotalMinor) / subtotalTotal;
+          : (quote.totalMinor * weight) / subtotalTotal;
         const platformFeeMinor = last
           ? quote.platformFeeMinor - allocatedFee
-          : (quote.platformFeeMinor * allocation.subtotalMinor) / subtotalTotal;
+          : (quote.platformFeeMinor * weight) / subtotalTotal;
         allocatedTotal += amountMinor;
         allocatedFee += platformFeeMinor;
         return {
@@ -1009,7 +1167,7 @@ export function registerPaymentRoutes(app: Express, deps: PaymentRouteDeps): voi
     res.json(cancelled);
   });
 
-  app.post("/api/payments/attempts/:attemptId/retry", isAuthenticated, async (_req, res) => {
+  app.post("/api/payments/attempts/:attemptId/retry", isAuthenticated, requireCheckoutEnabled, async (_req, res) => {
     res.status(409).json({ error: "A fresh quote is required before retrying", code: "quote_required" });
   });
 

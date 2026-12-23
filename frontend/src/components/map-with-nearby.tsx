@@ -12,8 +12,14 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { SafeProductImage } from "@/components/safe-product-image";
 import { MapPin, Star, Store, Navigation, Layers } from "lucide-react";
 import { resolveProductImageForProduct } from "@/lib/product-images";
+import { hasValidPublicCoordinates } from "@/lib/public-map-location";
 import type { Product } from "@shared/schema";
 import { useCurrency } from "@/contexts/currency-context";
+import {
+  MAP_TILE_REFERRER_POLICY,
+  OPENSTREETMAP_ATTRIBUTION,
+  OPENSTREETMAP_TILE_URL,
+} from "@/lib/map-tiles";
 
 delete (L.Icon.Default.prototype as any)._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -23,7 +29,7 @@ L.Icon.Default.mergeOptions({
 });
 
 const TILE_LAYERS = {
-  standard: { url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", attribution: "© OpenStreetMap" },
+  standard: { url: OPENSTREETMAP_TILE_URL, attribution: OPENSTREETMAP_ATTRIBUTION },
   satellite: { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", attribution: "© Esri" },
 } as const;
 
@@ -57,7 +63,7 @@ interface SellerGroup {
 function groupBySeller(products: Product[]): SellerGroup[] {
   const map = new Map<string, SellerGroup>();
   for (const p of products) {
-    if (!p.farmerLatitude || !p.farmerLongitude) continue;
+    if (!hasValidPublicCoordinates(p.farmerLatitude, p.farmerLongitude)) continue;
     const existing = map.get(p.farmerId);
     if (existing) {
       existing.products.push(p);
@@ -179,7 +185,7 @@ export function MapWithNearby({
             scrollWheelZoom={false}
             zoomControl
           >
-            <TileLayer url={TILE_LAYERS[tile].url} attribution={TILE_LAYERS[tile].attribution} />
+            <TileLayer url={TILE_LAYERS[tile].url} attribution={TILE_LAYERS[tile].attribution} referrerPolicy={MAP_TILE_REFERRER_POLICY} />
             <InvalidateOnMount />
             <BoundsListener onChange={setBounds} />
             {sellers.map((s) => (

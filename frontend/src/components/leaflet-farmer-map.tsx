@@ -10,15 +10,21 @@ import {
   Star, Package, MapPin, Wifi, Map, Mountain, Globe,
   Satellite, Navigation, Plus, X, Users, ShoppingBag,
   BarChart3, Flame, Clock, Phone, CheckCircle2, AlertCircle,
-  Locate, AlertTriangle, Landmark,
+  Locate, AlertTriangle, Landmark, ZoomIn, ZoomOut, Maximize2,
 } from "lucide-react";
 import { resolveProductImageForProduct } from "@/lib/product-images";
 import { getPublicLocationLabel, hasValidCoordinates, hasValidPublicCoordinates } from "@/lib/public-map-location";
 import type { Product, LocalNeed } from "@shared/schema";
-import { sampleLandListings } from "@/lib/logistics-data";
 import { apiRequest } from "@/lib/queryClient";
 import { useCurrency } from "@/contexts/currency-context";
 import { useLiveLocation } from "@/contexts/live-location-context";
+import { getRegionMapCenter } from "@/lib/region-detection";
+import { useMapLandListings } from "@/hooks/use-map-land-listings";
+import {
+  MAP_TILE_REFERRER_POLICY,
+  OPENSTREETMAP_ATTRIBUTION,
+  OPENSTREETMAP_TILE_URL,
+} from "@/lib/map-tiles";
 
 delete (L.Icon.Default.prototype as any)._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -27,11 +33,14 @@ L.Icon.Default.mergeOptions({
   shadowUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png",
 });
 
+const HYBRID_LABELS_URL =
+  "https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}";
+
 const TILE_LAYERS = {
-  standard: { url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", attribution: "© OpenStreetMap", icon: Map },
+  standard: { url: OPENSTREETMAP_TILE_URL, attribution: OPENSTREETMAP_ATTRIBUTION, icon: Map },
   satellite: { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", attribution: "© Esri", icon: Satellite },
   terrain: { url: "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", attribution: "© OpenTopoMap", icon: Mountain },
-  hybrid: { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}", attribution: "© Esri", icon: Globe },
+  hybrid: { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", attribution: "© Esri", icon: Globe },
 } as const;
 
 type LayerKey = keyof typeof TILE_LAYERS;
@@ -188,6 +197,71 @@ function MapController({ flyTo }: { flyTo: [number, number] | null }) {
   return null;
 }
 
+function RegionCenterController({
+  regionCode,
+  center,
+  preserveCurrentLocation,
+}: {
+  regionCode: string;
+  center: [number, number];
+  preserveCurrentLocation: boolean;
+}) {
+  const map = useMap();
+  const lastRegionCode = useRef(regionCode);
+  useEffect(() => {
+    if (lastRegionCode.current === regionCode) return;
+    lastRegionCode.current = regionCode;
+    if (!preserveCurrentLocation) map.setView(center, map.getZoom(), { animate: true });
+  }, [center, map, preserveCurrentLocation, regionCode]);
+  return null;
+}
+
+function AutoFitDataController({
+  points,
+  disabled,
+  fitVersion,
+}: {
+  points: [number, number][];
+  disabled: boolean;
+  fitVersion: number;
+}) {
+  const map = useMap();
+  const hasAutoFittedRef = useRef(false);
+  const lastFitVersionRef = useRef(0);
+
+  useEffect(() => {
+    const manualFit = fitVersion > lastFitVersionRef.current;
+    if (manualFit) lastFitVersionRef.current = fitVersion;
+    if (!manualFit && (disabled || hasAutoFittedRef.current)) return;
+    if (points.length === 0) return;
+
+    hasAutoFittedRef.current = true;
+    const container = map.getContainer();
+    const bounds = container.getBoundingClientRect();
+    if (bounds.width <= 0 || bounds.height <= 0) return;
+
+    map.invalidateSize({ animate: false, pan: false });
+    if (points.length === 1) {
+      map.setView(points[0], 10, { animate: manualFit });
+    } else {
+      map.fitBounds(L.latLngBounds(points), { animate: manualFit, padding: [36, 36], maxZoom: 11 });
+    }
+  }, [disabled, fitVersion, map, points]);
+
+  return null;
+}
+
+function ZoomActionBridge({ mapInstanceRef }: { mapInstanceRef: React.MutableRefObject<L.Map | null> }) {
+  const map = useMap();
+  useEffect(() => {
+    mapInstanceRef.current = map;
+    return () => {
+      if (mapInstanceRef.current === map) mapInstanceRef.current = null;
+    };
+  }, [map, mapInstanceRef]);
+  return null;
+}
+
 function SelectedFarmerController({
   selectedId,
   lat,
@@ -264,16 +338,23 @@ export function LeafletFarmerMap({
   height = "100%",
   showControls = true,
   initialZoom = 7,
-  center = [52.3, -1.0],
+  center: requestedCenter,
   tileStyle = "standard",
   showLayerSwitcher = true,
   mapOverlays,
   selectedFarmerId,
 }: LeafletFarmerMapProps) {
   const { t } = useTranslation();
-  const { format } = useCurrency();
-  const { location: liveLocation } = useLiveLocation();
+  const { format, region } = useCurrency();
+  const {
+    location: liveLocation,
+    status: liveLocationStatus,
+    error: liveLocationError,
+    refresh: refreshLiveLocation,
+  } = useLiveLocation();
   const markersRef = useRef<Record<string, L.Marker>>({});
+  const mapInstanceRef = useRef<L.Map | null>(null);
+  const [fitVersion, setFitVersion] = useState(0);
   const [activeLayer, setActiveLayer] = useState<LayerKey>(tileStyle);
 
   useEffect(() => {
@@ -285,19 +366,23 @@ export function LeafletFarmerMap({
   const [_showFarmers, _setShowFarmers] = useState(true);
   const [_showNeeds, _setShowNeeds] = useState(true);
   const [_showHeatmap, _setShowHeatmap] = useState(false);
+  const [_showLand, _setShowLand] = useState(false);
   const showFarmers = mapOverlays !== undefined ? (mapOverlays.farmers ?? true) : _showFarmers;
   const showNeeds = mapOverlays !== undefined ? (mapOverlays.needs ?? false) : _showNeeds;
   const showHeatmap = mapOverlays !== undefined ? (mapOverlays.heatmap ?? false) : _showHeatmap;
-  const showLand = mapOverlays !== undefined ? (mapOverlays.land ?? false) : false;
+  const showLand = mapOverlays !== undefined ? (mapOverlays.land ?? false) : _showLand;
+  const {
+    listings: landListings,
+    isLoading: landListingsLoading,
+    isError: landListingsError,
+  } = useMapLandListings();
   const [userPos, setUserPos] = useState<[number, number] | null>(null);
   const [userAccuracy, setUserAccuracy] = useState<number | null>(null);
-  const [userHeading, setUserHeading] = useState<number | null>(null);
   const [flyTo, setFlyTo] = useState<[number, number] | null>(null);
-  const [locating, setLocating] = useState(false);
-  const [tracking, setTracking] = useState(false);
+  const locating = liveLocationStatus === "requesting";
+  const hasDeviceLocation = liveLocation?.source === "device";
   const [nearbyOnly, setNearbyOnly] = useState(false);
-  const [locateError, setLocateError] = useState<string | null>(null);
-  const watchIdRef = useRef<number | null>(null);
+  const locateError = liveLocationError;
   const [postPanel, setPostPanel] = useState(false);
   const [form, setForm] = useState({ productName: "", quantity: "", unit: "kg", priceRange: "", addressLine: "", city: "Chelmsford", postcode: "", location: "Chelmsford", urgency: "medium" as "high" | "medium" | "low", buyerType: "individual" as any, buyerName: "", description: "" });
   const [postSuccess, setPostSuccess] = useState<LocalNeed | null>(null);
@@ -345,84 +430,9 @@ export function LeafletFarmerMap({
     },
   });
 
-  // Stop any active geolocation watcher.
-  const stopTracking = () => {
-    if (watchIdRef.current != null) {
-      navigator.geolocation.clearWatch(watchIdRef.current);
-      watchIdRef.current = null;
-    }
-    setTracking(false);
-    setLocating(false);
-  };
-
-  // Toggle Google-Maps-style continuous live tracking. First press requests
-  // permission + flies to current location and starts watchPosition; second
-  // press stops tracking. Accuracy circle + pulsing dot + heading arrow are
-  // updated on every position event.
   const handleLocate = () => {
-    if (!("geolocation" in navigator)) {
-      setLocateError(t("map.geolocation_not_supported"));
-      return;
-    }
-    if (tracking) {
-      stopTracking();
-      return;
-    }
-    setLocateError(null);
-    setLocating(true);
-    let firstFix = true;
-    const id = navigator.geolocation.watchPosition(
-      (pos) => {
-        const latlng = toValidLatLng(pos.coords.latitude, pos.coords.longitude);
-        if (!latlng) {
-          setLocating(false);
-          setTracking(false);
-          setLocateError(t("map.location_unavailable"));
-          return;
-        }
-        setUserPos(latlng);
-        setUserAccuracy(Number.isFinite(pos.coords.accuracy) && pos.coords.accuracy >= 0 ? pos.coords.accuracy : null);
-        setUserHeading(typeof pos.coords.heading === "number" && Number.isFinite(pos.coords.heading) ? pos.coords.heading : null);
-        setLocating(false);
-        setTracking(true);
-        if (firstFix) {
-          setFlyTo(latlng);
-          firstFix = false;
-        }
-      },
-      (err) => {
-        setLocating(false);
-        setTracking(false);
-        setLocateError(
-          err.code === err.PERMISSION_DENIED
-            ? t("map.location_permission_denied")
-            : err.code === err.POSITION_UNAVAILABLE
-              ? t("map.location_unavailable")
-              : t("map.location_get_failed")
-        );
-        if (watchIdRef.current != null) {
-          navigator.geolocation.clearWatch(watchIdRef.current);
-          watchIdRef.current = null;
-        }
-      },
-      { enableHighAccuracy: true, timeout: 10_000, maximumAge: 5_000 }
-    );
-    watchIdRef.current = id;
+    refreshLiveLocation();
   };
-
-  // Clean up the geolocation watcher when the map unmounts.
-  useEffect(() => {
-    return () => {
-      if (watchIdRef.current != null) navigator.geolocation.clearWatch(watchIdRef.current);
-    };
-  }, []);
-
-  // Auto-clear the error message after 5s.
-  useEffect(() => {
-    if (!locateError) return;
-    const t = setTimeout(() => setLocateError(null), 5000);
-    return () => clearTimeout(t);
-  }, [locateError]);
 
   const farmerMarkers: FarmerMarker[] = products.reduce((acc, product) => {
     if (!product.farmerId || !product.farmerName || product.farmerIsVerified !== true) return acc;
@@ -474,6 +484,7 @@ export function LeafletFarmerMap({
     : farmerMarkers;
   const onlineFarmers = visibleFarmerMarkers.filter(f => f.isOnline).length;
   const currentTile = TILE_LAYERS[activeLayer];
+  const center = requestedCenter ?? getRegionMapCenter(region);
   const safeCenter = toValidLatLng(center[0], center[1]) ?? [52.3, -1.0] as [number, number];
   const safeInitialZoom = Number.isFinite(initialZoom)
     ? Math.min(19, Math.max(1, initialZoom))
@@ -521,6 +532,12 @@ export function LeafletFarmerMap({
             <BarChart3 className="h-3 w-3" />
             <span className="hidden sm:inline">{t("map.heatmap_legend")}</span>
           </button>
+          <button onClick={() => _setShowLand(v => !v)} data-testid="toggle-land"
+            aria-pressed={showLand}
+            className={`flex items-center gap-1 px-2 py-1.5 rounded-xl text-[9px] font-bold border shadow-sm transition-all backdrop-blur-md ${showLand ? "bg-emerald-100 border-emerald-300 text-emerald-700 dark:bg-emerald-900/60 dark:border-emerald-600 dark:text-emerald-300" : "bg-background/90 border-border/60 text-muted-foreground"}`}>
+            <Landmark className="h-3 w-3" />
+            <span className="hidden sm:inline">{t("map.land_listings", "Land")} ({landListings.length})</span>
+          </button>
         </div>
       </div>
 
@@ -538,26 +555,25 @@ export function LeafletFarmerMap({
       {/* ── RIGHT SIDE BUTTONS ── */}
       {showControls && (
         <div className="absolute right-2.5 top-1/2 -translate-y-1/2 z-[1000] flex flex-col gap-1.5">
-          {/* Locate me / Live tracking toggle (Google-Maps-style) */}
+          {/* One location request feeds every map through the shared context. */}
           <button
             onClick={handleLocate}
             data-testid="btn-locate-me"
             className={`w-9 h-9 flex items-center justify-center rounded-xl backdrop-blur-md border shadow-md transition-all relative ${
-              tracking
-                ? "bg-blue-500 text-white border-blue-400 hover:bg-blue-600"
-                : "bg-background/95 border-border/60 hover:bg-primary hover:text-primary-foreground hover:border-primary"
+              hasDeviceLocation
+                ? "bg-blue-600 text-white border-blue-500 hover:bg-blue-700"
+                : "bg-white/95 text-slate-800 border-slate-300 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 dark:bg-slate-900/95 dark:text-slate-100 dark:border-slate-700"
             }`}
-            title={tracking ? t("map.stop_tracking") : t("map.track_location")}
+            title={t("map.my_location")}
           >
             {locating ? (
               <Navigation className="h-4 w-4 animate-spin text-blue-500" />
             ) : (
               <Locate className="h-4 w-4" />
             )}
-            {tracking && (
+            {hasDeviceLocation && (
               <span className="absolute -top-0.5 -right-0.5 inline-flex h-2.5 w-2.5">
-                <span className="absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75 animate-ping" />
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-green-500 ring-2 ring-background" />
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-blue-500 ring-2 ring-background" />
               </span>
             )}
           </button>
@@ -566,11 +582,28 @@ export function LeafletFarmerMap({
             disabled={!userPos}
             data-testid="btn-located-filter"
             className={`w-9 h-9 flex items-center justify-center rounded-xl backdrop-blur-md border shadow-md transition-all ${
-              nearbyOnly ? "bg-blue-500 text-white border-blue-400" : "bg-background/95 border-border/60 hover:bg-primary hover:text-primary-foreground hover:border-primary"
+              nearbyOnly ? "bg-blue-600 text-white border-blue-500" : "bg-white/95 text-slate-800 border-slate-300 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 dark:bg-slate-900/95 dark:text-slate-100 dark:border-slate-700"
             } disabled:cursor-not-allowed disabled:opacity-50`}
             title={userPos ? "Show public farm markers within 50 km" : "Locate yourself to filter nearby public farm markers"}
           >
             <MapPin className="h-4 w-4" />
+          </button>
+          {/* Zoom in / out */}
+          <button
+            onClick={() => mapInstanceRef.current?.zoomIn()}
+            data-testid="btn-zoom-in"
+            className="w-9 h-9 flex items-center justify-center rounded-xl bg-white/95 text-slate-800 backdrop-blur-md border border-slate-300 shadow-md hover:bg-slate-100 dark:bg-slate-900/95 dark:text-slate-100 dark:border-slate-700 transition-all"
+            title="Zoom in"
+          >
+            <ZoomIn className="h-4 w-4" />
+          </button>
+          <button
+            onClick={() => mapInstanceRef.current?.zoomOut()}
+            data-testid="btn-zoom-out"
+            className="w-9 h-9 flex items-center justify-center rounded-xl bg-white/95 text-slate-800 backdrop-blur-md border border-slate-300 shadow-md hover:bg-slate-100 dark:bg-slate-900/95 dark:text-slate-100 dark:border-slate-700 transition-all"
+            title="Zoom out"
+          >
+            <ZoomOut className="h-4 w-4" />
           </button>
           {/* Post a Need */}
           <button onClick={() => setPostPanel(true)} data-testid="btn-post-need"
@@ -578,19 +611,29 @@ export function LeafletFarmerMap({
             title={t("map.post_a_need")}>
             <Plus className="h-4 w-4" />
           </button>
-          {/* Zoom to Chelmsford */}
-          <button onClick={() => setFlyTo([51.7356, 0.4685])} data-testid="btn-chelmsford"
-            className="w-9 h-9 flex items-center justify-center rounded-xl bg-background/95 backdrop-blur-md border border-border/60 shadow-md hover:bg-amber-50 hover:border-amber-300 transition-all"
-            title="Fly to Chelmsford">
-            <MapPin className="h-3.5 w-3.5 text-amber-600" />
+          {/* Fit all mapped sellers */}
+          <button onClick={() => setFitVersion((v) => v + 1)} data-testid="btn-fit-all"
+            className="w-9 h-9 flex items-center justify-center rounded-xl bg-white/95 text-emerald-700 backdrop-blur-md border border-slate-300 shadow-md hover:bg-emerald-50 hover:border-emerald-300 dark:bg-slate-900/95 dark:text-emerald-300 dark:border-slate-700 transition-all"
+            title="Fit all mapped sellers">
+            <Maximize2 className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
       {/* ── MAP ── */}
-      <MapContainer center={safeCenter} zoom={safeInitialZoom} style={{ width: "100%", height: "100%" }} zoomControl={false} attributionControl={false} scrollWheelZoom={false}>
-        <TileLayer key={activeLayer} url={currentTile.url} attribution={currentTile.attribution} maxZoom={19} />
+      <MapContainer center={safeCenter} zoom={safeInitialZoom} style={{ width: "100%", height: "100%" }} zoomControl={false} scrollWheelZoom={false}>
+        <TileLayer key={activeLayer} url={currentTile.url} attribution={currentTile.attribution} referrerPolicy={MAP_TILE_REFERRER_POLICY} maxZoom={19} />
+        {activeLayer === "hybrid" && (
+          <TileLayer key="hybrid-labels" url={HYBRID_LABELS_URL} attribution="© Esri" maxZoom={19} />
+        )}
+        <ZoomActionBridge mapInstanceRef={mapInstanceRef} />
         <MapController flyTo={flyTo} />
+        <AutoFitDataController
+          points={visibleFarmerMarkers.map((f) => [f.latitude, f.longitude] as [number, number])}
+          disabled={Boolean(liveLocation || requestedCenter || selectedFarmerId)}
+          fitVersion={fitVersion}
+        />
+        <RegionCenterController regionCode={region.code} center={getRegionMapCenter(region)} preserveCurrentLocation={Boolean(liveLocation || requestedCenter || visibleFarmerMarkers.length > 0)} />
         <InvalidateSizeOnMount />
         {(() => {
           const selF = selectedFarmerId ? farmerMarkers.find((m) => m.id === selectedFarmerId) : null;
@@ -666,10 +709,21 @@ export function LeafletFarmerMap({
                   <Wifi className={`h-3.5 w-3.5 ${farmer.isOnline ? "text-green-500" : ""}`} />
                   <span className={farmer.isOnline ? "text-green-600 font-medium" : ""}>{farmer.isOnline ? t("map.online_status") : t("map.offline_status")}</span>
                 </div>
-                <button onClick={() => onFarmerClick?.(farmer.id)}
-                  className="w-full bg-primary text-primary-foreground text-xs font-bold py-1.5 rounded-lg hover:bg-primary/90 transition-colors">
-                  {t("map.view_all_products")}
-                </button>
+                <div className="flex gap-1.5">
+                  <button onClick={() => onFarmerClick?.(farmer.id)}
+                    className="flex-1 bg-primary text-primary-foreground text-xs font-bold py-1.5 rounded-lg hover:bg-primary/90 transition-colors">
+                    {t("map.view_all_products")}
+                  </button>
+                  <a
+                    href={`https://www.google.com/maps/dir/?api=1&destination=${farmer.latitude},${farmer.longitude}${userPos ? `&origin=${userPos[0]},${userPos[1]}` : ""}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-blue-300 bg-blue-50 px-2.5 text-xs font-bold text-blue-700 hover:bg-blue-100"
+                    title="Get directions"
+                  >
+                    <Navigation className="h-3 w-3" />
+                  </a>
+                </div>
               </div>
             </Popup>
           </Marker>
@@ -716,30 +770,32 @@ export function LeafletFarmerMap({
         ))}
 
         {/* Land & Lots markers */}
-        {showLand && sampleLandListings.map(land => (
-          <Marker key={land.id} position={[land.latitude, land.longitude]} icon={makeLandIcon()}>
+        {showLand && landListings.map(land => (
+          <Marker key={`${land.category}-${land.id}`} position={[land.latitude, land.longitude]} icon={makeLandIcon()}>
             <Popup minWidth={230} maxWidth={270}>
               <div className="p-0.5">
                 <div className="flex items-center justify-between mb-1.5">
-                  <Badge className="text-[9px] bg-emerald-600 text-white font-bold uppercase">{land.type} Land</Badge>
-                  <span className="text-[11px] font-black text-emerald-700 dark:text-emerald-300">£{land.rentPerMonth}/mo</span>
+                  <Badge className="text-[9px] bg-emerald-600 text-white font-bold uppercase">{land.category}</Badge>
+                  <span className="text-[11px] font-black text-emerald-700 dark:text-emerald-300">
+                    {format(land.amount, { sourceCurrency: "GBP" })}
+                    {land.amountKind === "monthly" ? "/mo" : land.amountKind === "minimum" ? " min." : ""}
+                  </span>
                 </div>
                 <div className="font-bold text-sm leading-snug mb-1">{land.title}</div>
                 <div className="flex items-center gap-1 text-[10px] text-muted-foreground mb-1">
                   <MapPin className="h-3 w-3 text-emerald-600" />
                   <span>{land.location}</span>
                   <span>·</span>
-                  <span className="font-bold text-foreground">{land.area} {land.areaUnit}</span>
+                  <span className="font-bold text-foreground">{land.areaLabel}</span>
                 </div>
                 <div className="text-[10px] text-muted-foreground line-clamp-2 mb-2">
                   {land.description}
                 </div>
-                <a
-                  href={`/land-leasing?id=${land.id}`}
-                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold py-1.5 rounded-lg transition-colors flex items-center justify-center gap-1"
-                >
-                  <Landmark className="h-3 w-3" /> View Land Details
-                </a>
+                {land.facts.length > 0 && (
+                  <div className="space-y-0.5 border-t pt-1.5 text-[10px] text-muted-foreground">
+                    {land.facts.map((fact) => <div key={fact}>{fact}</div>)}
+                  </div>
+                )}
               </div>
             </Popup>
           </Marker>
@@ -760,30 +816,35 @@ export function LeafletFarmerMap({
           />
         )}
         {userPos && (
-          <Marker position={userPos} icon={makeUserLocationIcon(userHeading)}>
+          <Marker position={userPos} icon={makeUserLocationIcon(liveLocation?.heading)}>
             <Popup>
               <div className="text-xs font-bold flex items-center gap-1.5 mb-1">
                 <Locate className="h-3.5 w-3.5 text-blue-500" />
                 {t("map.your_current_location")}
               </div>
+              {liveLocation?.label && (
+                <div className="text-[11px] font-medium text-foreground mb-0.5">{liveLocation.label}</div>
+              )}
               {userAccuracy && (
                 <div className="text-[10px] text-muted-foreground">
                   {t("map.accuracy", { value: Math.round(userAccuracy) })}
-                </div>
-              )}
-              {tracking && (
-                <div className="text-[10px] text-green-600 font-semibold flex items-center gap-1 mt-0.5">
-                  <span className="relative inline-flex h-1.5 w-1.5">
-                    <span className="absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75 animate-ping" />
-                    <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-green-500" />
-                  </span>
-                  {t("map.tracking_live")}
                 </div>
               )}
             </Popup>
           </Marker>
         )}
       </MapContainer>
+
+      {showLand && landListingsError && (
+        <div role="status" className="absolute left-1/2 top-14 z-[1100] -translate-x-1/2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-[11px] font-medium text-red-800 shadow-lg dark:border-red-700 dark:bg-red-950 dark:text-red-200">
+          {t("map.land_listings_load_failed", "Land listings could not be loaded. Try again shortly.")}
+        </div>
+      )}
+      {showLand && !landListingsLoading && !landListingsError && landListings.length === 0 && (
+        <div role="status" className="absolute left-1/2 top-14 z-[1100] -translate-x-1/2 rounded-lg border border-border bg-background/95 px-3 py-2 text-[11px] font-medium text-muted-foreground shadow-lg">
+          {t("map.no_land_listings", "No land listings with public map locations are available.")}
+        </div>
+      )}
 
       {/* ── BOTTOM STATUS BAR ── */}
       {showControls && (

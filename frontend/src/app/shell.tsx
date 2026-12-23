@@ -8,7 +8,7 @@ const GlobalSubcategoryPanel = lazy(() => import("@/components/global-subcategor
 const MobileNavSheet = lazy(() => import("@/components/mobile-nav-sheet").then((module) => ({ default: module.MobileNavSheet })));
 
 const FULLSCREEN_ROUTES = ["/", "/map"];
-const NO_RAIL_ROUTES = ["/login"];
+const NO_RAIL_ROUTES = ["/login", "/dietary"];
 const NO_RAIL_ROUTE_PREFIXES = ["/admin"];
 // Informational and feature pages own their page-level layout and should not be
 // squeezed into the commerce/Quick Shop split view. In particular,
@@ -26,7 +26,7 @@ const NO_MARKET_PANEL_ROUTES = [
   "/logistics",
   "/logistics-collaboration",
 ];
-const NO_MOBILE_NAV_ROUTES = ["/login"];
+const NO_MOBILE_NAV_ROUTES = ["/login", "/dietary"];
 
 function ShellFallback() {
   return null;

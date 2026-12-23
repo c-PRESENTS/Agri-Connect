@@ -27,6 +27,25 @@ export interface CheckoutQuoteResponse {
   shippingMinor: string;
   platformFeeMinor: string;
   totalMinor: string;
+  taxSnapshot?: {
+    status: string;
+    jurisdiction: string;
+    ruleVersion: string;
+    basis: string;
+    rate: number | null;
+    currency: string;
+    amountMinor: string;
+    responsibility: string;
+  };
+  pricingSnapshot?: {
+    settlementCurrency: string;
+    rateBaseCurrency: string;
+    rateSource: string;
+    providerUpdatedAt?: string;
+    fetchedAt: string;
+    stale: boolean;
+    settlementMinorDigits?: number;
+  };
   expiresAt: string;
   deliveryAddress?: string;
   deliveryAddressStruct?: {
@@ -48,6 +67,16 @@ export interface CheckoutQuoteResponse {
     image?: string;
     quantity: number;
     unitPrice: number;
+    currency?: string;
+    originalUnitPriceMinor?: string;
+    originalLineTotalMinor?: string;
+    settlementUnitPriceMinor?: string;
+    settlementLineTotalMinor?: string;
+    appliedRate?: number;
+    rateSource?: string;
+    rateTimestamp?: string;
+    originalMinorDigits?: number;
+    settlementMinorDigits?: number;
     farmerId: string;
     farmerName: string;
   }>;

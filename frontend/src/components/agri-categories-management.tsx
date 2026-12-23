@@ -792,7 +792,7 @@ export function AgriCategoriesManagement({
                           </button>
                         </div>
                         <h3 className="text-xs font-bold text-slate-900">
-                          <button type="button" onClick={() => setLocation("/products/" + encodeURIComponent(product.id))} className="text-left hover:text-emerald-700 hover:underline">
+                          <button type="button" onClick={() => setLocation(`/products/${encodeURIComponent(product.id)}`)} className="text-left hover:text-emerald-700 hover:underline">
                             {product.title}
                           </button>
                         </h3>
@@ -901,7 +901,7 @@ export function AgriCategoriesManagement({
                       </p>
                     </div>
                   </div>
-                  <Button variant="ghost" size="icon" className="h-7 w-7 text-[#078c52]" onClick={() => setLocation("/sellers/" + encodeURIComponent(seller.id))}>
+                  <Button variant="ghost" size="icon" className="h-7 w-7 text-[#078c52]" onClick={() => setLocation(`/sellers/${encodeURIComponent(seller.id)}`)}>
                     <ShoppingCart className="h-3.5 w-3.5" />
                   </Button>
                 </div>

@@ -9,10 +9,16 @@ import {
 } from "@shared/schema";
 import { isAuthenticated } from "../../auth";
 import { requireAdminPermission } from "../../organisations/access";
-import { getPlatformAdminAccess, hasOrganisationPermission } from "../../organisations/repository";
+import { getPlatformAdminAccess, hasOrganisationPermission, listUserOrganisationAccess, recordAdminAuditEvent } from "../../organisations/repository";
 import { regionalMarketplaceRepository } from "../../repositories/regional-marketplace-repository";
 import { regionalMarketplaceService } from "../../regional-marketplace/service";
 import { marketplaceMapConfig } from "../../regional-marketplace/provider-config";
+import {
+  geocodeLocation,
+  reverseGeocodeLocation,
+  LocationNotFoundError,
+  GeocodingUnavailableError,
+} from "../../location/geocoder";
 
 function numberQuery(value: unknown): number | undefined {
   if (typeof value !== "string" || value.trim() === "") return undefined;
@@ -26,17 +32,77 @@ function inputError(error: unknown, res: Response): boolean {
   return true;
 }
 
-async function mayReviewAssignment(req: Request, assignmentId: string): Promise<boolean> {
+async function assignmentReviewerContext(req: Request, assignmentId: string): Promise<{ organisationId: string; membershipId: string | null; scopedOrganisationId?: string } | null> {
   const userId = req.session.userId!;
   const platform = await getPlatformAdminAccess(userId);
-  if (platform.hasAccess && platform.permissions.includes("users.approve")) return true;
+  if (platform.hasAccess && platform.permissions.includes("users.approve")) {
+    return { organisationId: platform.organisation?.id ?? "agriconnect-platform", membershipId: platform.membership?.id ?? null };
+  }
   const assignment = await regionalMarketplaceRepository.getAssignmentForReview(assignmentId);
-  if (!assignment?.organisationId) return false;
-  return (await hasOrganisationPermission(userId, assignment.organisationId, "users.approve"))
-    && (await regionalMarketplaceRepository.organisationCanApproveRegion(assignment.organisationId, assignment.regionId));
+  if (!assignment?.organisationId) return null;
+  const scope = (await listUserOrganisationAccess(userId)).find((entry) => entry.organisation.id === assignment.organisationId);
+  if (!scope?.permissions.includes("users.approve")) return null;
+  if (!await regionalMarketplaceRepository.organisationCanApproveRegion(assignment.organisationId, assignment.regionId)) return null;
+  return {
+    organisationId: assignment.organisationId,
+    scopedOrganisationId: assignment.organisationId,
+    membershipId: scope.membership.id,
+  };
 }
 
 export function registerRegionalMarketplaceRoutes(app: Express): void {
+  app.get("/api/location/reverse", async (req, res) => {
+    const latitude = numberQuery(req.query.lat);
+    const longitude = numberQuery(req.query.lng);
+    if (
+      latitude === undefined ||
+      longitude === undefined ||
+      latitude < -90 ||
+      latitude > 90 ||
+      longitude < -180 ||
+      longitude > 180
+    ) {
+      return res.status(400).json({ error: "Valid lat and lng query parameters are required" });
+    }
+    try {
+      const resolved = await reverseGeocodeLocation(latitude, longitude);
+      return res.json(resolved);
+    } catch (error) {
+      if (error instanceof LocationNotFoundError) {
+        return res.json({
+          label: `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`,
+          latitude,
+          longitude,
+          countryCode: null,
+          provider: "coordinates",
+        });
+      }
+      if (error instanceof GeocodingUnavailableError) {
+        return res.status(503).json({ error: error.message });
+      }
+      return res.status(500).json({ error: "Failed to resolve location" });
+    }
+  });
+
+  app.get("/api/location/search", async (req, res) => {
+    const query = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 120) : "";
+    if (query.length < 2) {
+      return res.status(400).json({ error: "Enter at least 2 characters to search a place" });
+    }
+    try {
+      const resolved = await geocodeLocation(query);
+      return res.json(resolved);
+    } catch (error) {
+      if (error instanceof LocationNotFoundError) {
+        return res.status(404).json({ error: error.message });
+      }
+      if (error instanceof GeocodingUnavailableError) {
+        return res.status(503).json({ error: error.message });
+      }
+      return res.status(500).json({ error: "Failed to search place" });
+    }
+  });
+
   app.get("/api/marketplace/config", (_req, res) => res.json(marketplaceMapConfig()));
   app.get("/api/marketplace/regions", async (_req, res) => res.json(await regionalMarketplaceRepository.listRegions()));
   app.get("/api/marketplace/organisations", async (req, res) => {
@@ -61,6 +127,9 @@ export function registerRegionalMarketplaceRoutes(app: Express): void {
         qualityGrade: req.query.qualityGrade === "A" || req.query.qualityGrade === "B" || req.query.qualityGrade === "C" ? req.query.qualityGrade : undefined,
         page: numberQuery(req.query.page),
         pageSize: numberQuery(req.query.pageSize),
+        radiusKm: [5, 10, 25, 50, 100, 250, 500].includes(numberQuery(req.query.radiusKm) ?? -1)
+          ? numberQuery(req.query.radiusKm)
+          : undefined,
         sortBy: req.query.sortBy === "price_asc" || req.query.sortBy === "price_desc" || req.query.sortBy === "rating" || req.query.sortBy === "distance" || req.query.sortBy === "newest" ? req.query.sortBy : undefined,
       }));
     } catch (error) {
@@ -122,10 +191,28 @@ export function registerRegionalMarketplaceRoutes(app: Express): void {
   });
   app.post("/api/operator/regional-marketplace/assignments/:id/review", isAuthenticated, async (req, res) => {
     try {
-      if (!await mayReviewAssignment(req, req.params.id)) return res.status(403).json({ error: "You cannot approve sellers for this region" });
+      const reviewer = await assignmentReviewerContext(req, req.params.id);
+      if (!reviewer) return res.status(403).json({ error: "You cannot approve sellers for this region" });
       const input = regionalAssignmentReviewSchema.parse(req.body);
-      const assignment = await regionalMarketplaceRepository.reviewAssignment(req.params.id, req.session.userId!, input);
+      const previous = await regionalMarketplaceRepository.getAssignmentForReview(req.params.id);
+      const assignment = await regionalMarketplaceRepository.reviewAssignment(
+        req.params.id,
+        req.session.userId!,
+        input,
+        reviewer.scopedOrganisationId,
+      );
       if (!assignment) return res.status(404).json({ error: "Regional assignment not found" });
+      await recordAdminAuditEvent({
+        organisationId: reviewer.organisationId,
+        actorUserId: req.session.userId,
+        membershipId: reviewer.membershipId,
+        action: "admin.regional_seller_assignment_reviewed",
+        permissionCode: "users.approve",
+        targetType: "seller_region_assignment",
+        targetId: req.params.id,
+        changes: { status: { from: previous?.status ?? "unknown", to: input.status } },
+        metadata: { regionId: assignment.regionId, canPublish: input.canPublish, canFulfil: input.canFulfil },
+      });
       res.json(assignment);
     } catch (error) {
       if (!inputError(error, res)) res.status(500).json({ error: "Unable to review regional assignment" });

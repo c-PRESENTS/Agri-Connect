@@ -15,7 +15,8 @@ import { AdminUserOperationError, reviewAdminVerification } from "../../organisa
 import { sellerVerificationRepository } from "../../repositories/seller-verification-repository";
 import { sellerDocumentStorage, MAX_DOCUMENT_BYTES } from "../../seller-verification/document-storage";
 import { SellerVerificationRuleError, sellerVerificationService } from "../../seller-verification/service";
-import { sellerRequirements } from "../../seller-verification/requirements";
+import { sellerRequirements, sellerVerificationProviderAvailability } from "../../seller-verification/requirements";
+import { geocodeLocation } from "../../location/geocoder";
 
 type Deps = { getUserId(req: Request): string | undefined };
 const uploadSchema = sellerDocumentInputSchema.extend({
@@ -67,7 +68,10 @@ export function registerSellerVerificationRoutes(app: Express, deps: Deps): void
     const profile = await sellerVerificationRepository.getProfile(sellerId);
     const country = typeof req.query.country === "string" ? req.query.country.toUpperCase() : profile?.country ?? "";
     const entityType = typeof req.query.entityType === "string" ? req.query.entityType : profile?.entityType ?? "individual";
-    return res.json(sellerRequirements({ country, entityType, primaryActivities: profile?.primaryActivities as string[] | undefined }));
+    return res.json({
+      ...sellerRequirements({ country, entityType, primaryActivities: profile?.primaryActivities as string[] | undefined }),
+      providerAvailability: sellerVerificationProviderAvailability(country),
+    });
   });
 
   app.put("/api/seller/verification/business-profile", isAuthenticated, async (req, res) => {
@@ -75,7 +79,29 @@ export function registerSellerVerificationRoutes(app: Express, deps: Deps): void
     if (!sellerId) return;
     try {
       const input = sellerBusinessProfileInputSchema.parse(req.body);
-      await sellerVerificationService.saveProfile(sellerId, input);
+      let publicLocation = {
+        publicLocationLabel: null as string | null,
+        publicLatitude: null as number | null,
+        publicLongitude: null as number | null,
+      };
+      if (input.publicLocationVisibility !== "hidden") {
+        const address = input.operatingAddress;
+        const locality = input.publicLocationVisibility === "city"
+          ? [address.city, address.region, address.country]
+          : [address.region, address.country];
+        if (locality.filter(Boolean).length < 2) {
+          return res.status(400).json({ error: "Add the business city and country before showing a public location." });
+        }
+        const geocoded = await geocodeLocation(locality.filter(Boolean).join(", "));
+        publicLocation = {
+          publicLocationLabel: input.publicLocationVisibility === "city"
+            ? `${address.city}, ${address.country}`
+            : `${address.region}, ${address.country}`,
+          publicLatitude: geocoded.latitude,
+          publicLongitude: geocoded.longitude,
+        };
+      }
+      await sellerVerificationService.saveProfile(sellerId, { ...input, ...publicLocation });
       return res.json(await sellerVerificationService.status(sellerId));
     } catch (error) { return handleError(error, res); }
   });

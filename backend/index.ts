@@ -1,19 +1,21 @@
 import express, { type Request, Response, NextFunction } from "express";
+import compression from "compression";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./runtime/static";
 import { createServer } from "http";
 import { setupAuth, registerAuthRoutes } from "./auth";
-import { registerOtpRoutes } from "./otp/routes";
 import { paymentRuntimeConfig } from "./payments/config";
 import { capabilityMonitor } from "./payments/capability-monitor";
 import { providerActivationService } from "./payments/provider-activation-service";
 import { paymentMaintenanceService } from "./payments/maintenance-service";
 import { registerCurrencyRoutes } from "./currency/routes";
+import { getExchangeRateSnapshot } from "./currency/exchange-rate-service";
 import { ensureBootstrapSuperAdmins } from "./organisations/repository";
 import { opportunityMonitor } from "./regional-marketplace/opportunity-monitor";
 import { getTurnstileSiteKey } from "./security/turnstile";
+import { storage } from "./storage";
 
 const app = express();
 const httpServer = createServer(app);
@@ -48,7 +50,12 @@ const configuredMapTileOrigin = (() => {
   catch { return "https://tile.openstreetmap.org"; }
 })();
 
+app.use(compression({ threshold: 1024 }));
+
 app.use(helmet({
+  // Public map tile providers require a valid Referer to identify browser
+  // traffic. Send only the origin to external services, not the full route.
+  referrerPolicy: { policy: "strict-origin-when-cross-origin" },
   // Google and payment-provider popup SDKs communicate with their opener by
   // postMessage. Apply the popup-compatible policy consistently in development
   // and production so localhost does not inherit the browser's stricter
@@ -219,6 +226,11 @@ app.use(
 );
 
 app.use(
+  "/api/ai/image-assist",
+  express.json({ limit: "1400kb" }),
+);
+
+app.use(
   express.json({
     verify: (req, _res, buf) => {
       req.rawBody = buf;
@@ -260,9 +272,11 @@ app.use((req, res, next) => {
   await setupAuth(app);
   try {
     const bootstrap = await ensureBootstrapSuperAdmins();
-    if (bootstrap.configured > 0) {
+    if (bootstrap.configured !== 1) {
+      console.error("[security] platform admin access disabled; configure exactly one owner account");
+    } else {
       log(
-        `organisation admin bootstrap activated ${bootstrap.activated}/${bootstrap.configured} configured accounts` +
+        `platform owner bootstrap activated ${bootstrap.activated}/${bootstrap.configured} configured account` +
           (bootstrap.missing.length ? `; ${bootstrap.missing.length} account(s) must register first` : ""),
         "security",
       );
@@ -273,7 +287,6 @@ app.use((req, res, next) => {
     });
   }
   registerAuthRoutes(app);
-  registerOtpRoutes(app);
   registerCurrencyRoutes(app);
 
   app.get("/api/health", (_req, res) => {
@@ -285,6 +298,14 @@ app.use((req, res, next) => {
       googleClientId: process.env.GOOGLE_CLIENT_ID || "",
       turnstileSiteKey: getTurnstileSiteKey(),
     });
+  });
+
+  app.get("/deck", (_req, res) => {
+    res.redirect(302, "https://drive.google.com/file/d/11_-CNErFvz7eh4p1slntLw8PVNRV0WCx/view?usp=sharing");
+  });
+
+  app.get("/linkedin", (_req, res) => {
+    res.redirect(302, "https://www.linkedin.com/in/kalaiselvan-v-agri/");
   });
 
   await registerRoutes(httpServer, app);
@@ -321,6 +342,13 @@ app.use((req, res, next) => {
     },
     () => {
       log(`serving on port ${port}`);
+      // Warm critical read caches in the background so the first visitor
+      // request hits warm memory instead of waiting on cold DB/provider I/O.
+      void Promise.allSettled([
+        storage.getCategories(),
+        storage.getProducts(),
+        getExchangeRateSnapshot(),
+      ]);
     },
   );
 })();

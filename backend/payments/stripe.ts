@@ -26,11 +26,7 @@ export function hasStripeWebhookSecret(): boolean {
 export function getStripe(): Stripe {
   if (cached) return cached;
   const key = getConfiguredStripeSecretKey();
-  if (!key) {
-    throw new Error(
-      "STRIPE_SECRET_KEY or STRIPE_PRIVATE_KEY is not set in environment",
-    );
-  }
+  if (!key) throw new Error("Stripe is not configured");
   cached = new Stripe(key);
   return cached;
 }

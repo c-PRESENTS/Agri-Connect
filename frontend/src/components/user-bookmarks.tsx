@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
 import {
   Plus, MoreVertical, Pencil, Trash2, Globe, Check,
-  X, RefreshCw, ChevronLeft, ChevronRight, ExternalLink,
+  X, RefreshCw, ChevronLeft, ChevronRight,
   Crown, Sun, CloudRain, Shield, Sprout, Leaf, RotateCcw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -46,15 +46,6 @@ const DEFAULT_BOOKMARKS: Bookmark[] = [
   { id: "brave",     name: "Brave",     url: "https://search.brave.com",      color: "bg-[#ea580c]", iconType: "brave"   },
   { id: "agri-site", name: "Agri Mkt",  url: "https://agrimarket.gov.in",     color: "bg-[#f59e0b]", iconType: "agri"    },
 ];
-
-const INLINE_PREVIEW_HOSTS = new Set([
-  "gov.uk",
-  "www.gov.uk",
-  "agritech.tnau.ac.in",
-  "bbc.co.uk",
-  "www.bbc.co.uk",
-  "wttr.in",
-]);
 
 function readBookmarks(): Bookmark[] {
   try {
@@ -100,14 +91,17 @@ function normalizeUrl(url: string) {
 function isInternalPath(url: string) {
   return url.startsWith("/") && !url.startsWith("//");
 }
-function canUseInlinePreview(url: string) {
+
+function isValidBookmarkUrl(value: string) {
+  const normalized = normalizeUrl(value);
+  if (isInternalPath(normalized)) return true;
   try {
-    return INLINE_PREVIEW_HOSTS.has(new URL(url).hostname.toLowerCase());
+    const parsed = new URL(normalized);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && Boolean(parsed.hostname);
   } catch {
     return false;
   }
 }
-
 function isFirstPartyAgriConnectUrl(url: string) {
   try {
     const hostname = new URL(normalizeUrl(url)).hostname.toLowerCase();
@@ -134,6 +128,7 @@ export const UserBookmarks = memo(function UserBookmarks() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing,    setEditing]    = useState<Bookmark | null>(null);
   const [form,       setForm]       = useState({ name: "", url: "" });
+  const [formError,  setFormError]  = useState("");
 
   const [panel, setPanel] = useState<{ open: boolean; url: string; title: string; favicon: string }>({
     open: false, url: "", title: "", favicon: "",
@@ -169,11 +164,18 @@ export const UserBookmarks = memo(function UserBookmarks() {
 
   const persist = (next: Bookmark[]) => { setBookmarks(next); saveBookmarks(next); };
 
-  const openAdd  = () => { setEditing(null); setForm({ name: "", url: "" }); setDialogOpen(true); };
-  const openEdit = (b: Bookmark) => { setEditing(b); setForm({ name: b.name, url: b.url }); setDialogOpen(true); };
+  const openAdd  = () => { setEditing(null); setForm({ name: "", url: "" }); setFormError(""); setDialogOpen(true); };
+  const openEdit = (b: Bookmark) => { setEditing(b); setForm({ name: b.name, url: b.url }); setFormError(""); setDialogOpen(true); };
 
   const saveDialog = () => {
-    if (!form.name.trim()) return;
+    if (!form.name.trim()) {
+      setFormError("Enter a name for this site.");
+      return;
+    }
+    if (!isValidBookmarkUrl(form.url)) {
+      setFormError("Enter a valid http/https website or an AgriConnect path such as /map.");
+      return;
+    }
     const url = normalizeUrl(form.url);
     if (editing) {
       persist(bookmarks.map(b => b.id === editing.id ? { ...b, name: form.name.trim(), url } : b));
@@ -186,6 +188,7 @@ export const UserBookmarks = memo(function UserBookmarks() {
       };
       persist([...bookmarks, nb]);
     }
+    setFormError("");
     setDialogOpen(false);
   };
 
@@ -212,11 +215,6 @@ export const UserBookmarks = memo(function UserBookmarks() {
     }
     if (parsed.origin === window.location.origin) {
       setWouterLocation(`${parsed.pathname}${parsed.search}${parsed.hash}`);
-      return;
-    }
-
-    if (!canUseInlinePreview(url)) {
-      window.open(url, "_blank", "noopener,noreferrer");
       return;
     }
 
@@ -477,15 +475,6 @@ export const UserBookmarks = memo(function UserBookmarks() {
                 <span className="truncate">{panel.url}</span>
               </div>
 
-              {/* Open externally */}
-              <button
-                onClick={() => window.open(panel.url, "_blank", "noopener,noreferrer")}
-                className="p-1 rounded text-white/50 hover:text-white/90 hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
-                title="Open in browser"
-                data-testid="browser-open-external"
-              >
-                <ExternalLink className="h-3 w-3" />
-              </button>
             </div>
 
             {/* Tab strip */}
@@ -549,7 +538,10 @@ export const UserBookmarks = memo(function UserBookmarks() {
               <Input
                 id="bm-name"
                 value={form.name}
-                onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
+                onChange={e => {
+                  setForm(f => ({ ...f, name: e.target.value }));
+                  setFormError("");
+                }}
                 placeholder="GOV.UK"
                 className="h-8 text-sm"
                 data-testid="input-bookmark-name"
@@ -560,7 +552,10 @@ export const UserBookmarks = memo(function UserBookmarks() {
               <Input
                 id="bm-url"
                 value={form.url}
-                onChange={e => setForm(f => ({ ...f, url: e.target.value }))}
+                onChange={e => {
+                  setForm(f => ({ ...f, url: e.target.value }));
+                  setFormError("");
+                }}
                 placeholder="https://example.com or /page"
                 className="h-8 text-sm"
                 data-testid="input-bookmark-url"
@@ -569,11 +564,21 @@ export const UserBookmarks = memo(function UserBookmarks() {
               <p className="text-[10px] text-muted-foreground">
                 Use a full URL (https://…) for external sites, or a path (/map) for AgriConnect pages.
               </p>
+              {formError && (
+                <p className="text-xs font-semibold text-destructive" role="alert" data-testid="bookmark-form-error">
+                  {formError}
+                </p>
+              )}
             </div>
           </div>
           <DialogFooter>
             <Button variant="outline" size="sm" onClick={() => setDialogOpen(false)}>{t("common.cancel")}</Button>
-            <Button size="sm" onClick={saveDialog} disabled={!form.name.trim()} data-testid="button-bookmark-save">
+            <Button
+              size="sm"
+              onClick={saveDialog}
+              disabled={!form.name.trim() || !form.url.trim()}
+              data-testid="button-bookmark-save"
+            >
               <Check className="h-3.5 w-3.5 mr-1" />
               {editing ? t("common.save") : "Add site"}
             </Button>

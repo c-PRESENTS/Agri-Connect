@@ -4,6 +4,8 @@
 -- catalog_seed users. Product/order IDs are preserved; only seller ownership
 -- and seller snapshots are normalised.
 
+BEGIN;
+
 CREATE TEMP TABLE _canonical_catalog_owner ON COMMIT DROP AS
 SELECT id
 FROM users
@@ -509,3 +511,5 @@ BEGIN
     RAISE EXCEPTION 'Migration 0041 left legacy catalogue sellers in admin audit data';
   END IF;
 END $$;
+
+COMMIT;

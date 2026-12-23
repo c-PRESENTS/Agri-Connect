@@ -5,6 +5,7 @@ import type {
   ControlCentreResourceModule,
   OrganisationOperationalSettingInput,
 } from "@shared/schema";
+import { productPublicVisibilitySql } from "../catalog/product-visibility";
 
 function iso(value: unknown): string | null {
   if (!value) return null;
@@ -53,26 +54,43 @@ export async function getControlCentreOverview(days = 30) {
       (SELECT count(*)::int FROM users u LEFT JOIN seller_verification_cases svc ON svc.seller_id=u.id
         WHERE (u.role='farmer' OR u.seller_enabled=true) AND u.auth_method IS DISTINCT FROM 'catalog_seed' AND svc.status='verified') AS verified_farmers,
       (SELECT count(*)::int FROM seller_verification_cases svc JOIN users u ON u.id=svc.seller_id WHERE u.auth_method IS DISTINCT FROM 'catalog_seed' AND svc.status IN ('pending_review','needs_information')) AS pending_farmers,
-      (SELECT count(*)::int FROM commerce_products) AS products,
-      (SELECT count(*)::int FROM commerce_orders) AS orders,
-      (SELECT COALESCE(sum(CASE WHEN currency='INR' THEN round(total_minor / 100.0) ELSE total_minor END) FILTER (WHERE status NOT IN ('cancelled','refunded')),0)::text FROM commerce_orders) AS revenue_minor,
+      (SELECT count(*)::int FROM commerce_products p JOIN users seller ON seller.id=p.farmer_id
+        WHERE seller.auth_method IS DISTINCT FROM 'catalog_seed') AS products,
+      (SELECT count(*)::int FROM commerce_orders o WHERE EXISTS (
+        SELECT 1 FROM commerce_order_items oi JOIN users seller ON seller.id=oi.seller_id
+        WHERE oi.order_id=o.id AND seller.auth_method IS DISTINCT FROM 'catalog_seed')) AS orders,
+      (SELECT COALESCE(sum(total_minor),0)::text FROM commerce_orders o
+        WHERE currency='GBP' AND status NOT IN ('cancelled','refunded') AND EXISTS (
+          SELECT 1 FROM commerce_order_items oi JOIN users seller ON seller.id=oi.seller_id
+          WHERE oi.order_id=o.id AND seller.auth_method IS DISTINCT FROM 'catalog_seed')) AS revenue_minor,
       (SELECT count(*)::int FROM users WHERE created_at>=date_trunc('month',now()) AND auth_method IS DISTINCT FROM 'catalog_seed') AS new_users,
       (SELECT count(DISTINCT user_id)::int FROM account_login_events ale JOIN users u ON u.id=ale.user_id WHERE ale.outcome='success' AND ale.occurred_at>=now()-interval '30 days' AND u.auth_method IS DISTINCT FROM 'catalog_seed') AS active_users,
-      (SELECT count(*)::int FROM commerce_orders WHERE created_at>=now() - ($1 || ' days')::interval) AS new_orders,
-      (SELECT COALESCE(NULLIF(sum(CASE WHEN currency='INR' THEN round(total_minor / 100.0) ELSE total_minor END) FILTER (WHERE status NOT IN ('cancelled','refunded') AND created_at>=now() - ($1 || ' days')::interval), 0), sum(CASE WHEN currency='INR' THEN round(total_minor / 100.0) ELSE total_minor END) FILTER (WHERE status NOT IN ('cancelled','refunded')), 0)::text FROM commerce_orders) AS gmv_minor,
+      (SELECT count(*)::int FROM commerce_orders o WHERE created_at>=date_trunc('month',now()) AND EXISTS (
+        SELECT 1 FROM commerce_order_items oi JOIN users seller ON seller.id=oi.seller_id
+        WHERE oi.order_id=o.id AND seller.auth_method IS DISTINCT FROM 'catalog_seed')) AS new_orders,
+      (SELECT COALESCE(sum(total_minor),0)::text FROM commerce_orders o
+        WHERE currency='GBP' AND status NOT IN ('cancelled','refunded') AND created_at>=date_trunc('month',now()) AND EXISTS (
+          SELECT 1 FROM commerce_order_items oi JOIN users seller ON seller.id=oi.seller_id
+          WHERE oi.order_id=o.id AND seller.auth_method IS DISTINCT FROM 'catalog_seed')) AS gmv_minor,
       (SELECT count(*)::int FROM market_regions WHERE active=true) AS regions,
-      (SELECT count(*)::int FROM sessions WHERE expire>now()) AS active_sessions`, [days]),
-    pool.query("SELECT status,count(*)::int AS count FROM commerce_orders GROUP BY status ORDER BY status"),
+      (SELECT count(*)::int FROM sessions WHERE expire>now()) AS active_sessions`),
+    pool.query(`SELECT o.status,count(*)::int AS count FROM commerce_orders o
+      WHERE EXISTS (SELECT 1 FROM commerce_order_items oi JOIN users seller ON seller.id=oi.seller_id
+        WHERE oi.order_id=o.id AND seller.auth_method IS DISTINCT FROM 'catalog_seed')
+      GROUP BY o.status ORDER BY o.status`),
     pool.query(`WITH days AS (SELECT generate_series(current_date-($1::int-1),current_date,'1 day')::date AS day)
       SELECT to_char(days.day,'YYYY-MM-DD') AS day,count(o.id)::int AS orders,
         COALESCE(sum(CASE WHEN o.currency='INR' THEN round(o.total_minor / 100.0) ELSE o.total_minor END) FILTER (WHERE o.status NOT IN ('cancelled','refunded')),0)::text AS revenue_minor
       FROM days LEFT JOIN commerce_orders o ON o.created_at::date=days.day
+        AND EXISTS (SELECT 1 FROM commerce_order_items oi JOIN users seller ON seller.id=oi.seller_id
+          WHERE oi.order_id=o.id AND seller.auth_method IS DISTINCT FROM 'catalog_seed')
       GROUP BY days.day ORDER BY days.day`, [days]),
     pool.query(`SELECT id,action,target_type,target_id,outcome,occurred_at
       FROM admin_audit_events ORDER BY occurred_at DESC,id DESC LIMIT 12`),
     pool.query(`SELECT p.category_id AS category,count(DISTINCT p.id)::int AS products,
-        COALESCE(sum(CASE WHEN oi.currency='INR' THEN round((oi.unit_price_minor*oi.quantity) / 100.0) ELSE (oi.unit_price_minor*oi.quantity) END),0)::text AS value_minor
-      FROM commerce_products p LEFT JOIN commerce_order_items oi ON oi.product_id=p.id
+        COALESCE(sum(oi.unit_price_minor*oi.quantity) FILTER (WHERE oi.currency='GBP'),0)::text AS value_minor
+      FROM commerce_products p JOIN users seller ON seller.id=p.farmer_id AND seller.auth_method IS DISTINCT FROM 'catalog_seed'
+      LEFT JOIN commerce_order_items oi ON oi.product_id=p.id
       GROUP BY p.category_id ORDER BY sum(oi.unit_price_minor*oi.quantity) DESC NULLS LAST,p.category_id LIMIT 6`),
     pool.query(`SELECT u.id,
         COALESCE(NULLIF(u.name,''),NULLIF(concat_ws(' ',u.first_name,u.last_name),''),u.email,'Unnamed seller') AS name,
@@ -924,6 +942,7 @@ export async function listOrganisationApplications() {
 }
 
 export async function createOrganisationApplication(input: {
+  applicantUserId?: string;
   organisationName: string;
   officialEmail: string;
   region?: string;
@@ -937,18 +956,43 @@ export async function createOrganisationApplication(input: {
   if (input.memberCount !== undefined) applicationData.memberCount = input.memberCount;
   if (input.primaryCrop?.trim()) applicationData.primaryCrop = input.primaryCrop.trim();
   if (input.contactPerson?.trim()) applicationData.contactPerson = input.contactPerson.trim();
+  if (input.applicantUserId) {
+    const existing = await pool.query(
+      `SELECT * FROM organisation_applications
+        WHERE applicant_user_id=$1 AND status IN ('pending_review','documents_required')
+        ORDER BY created_at DESC LIMIT 1`,
+      [input.applicantUserId],
+    );
+    if (existing.rows[0]) return existing.rows[0];
+  }
   const created = await pool.query(
-    `INSERT INTO organisation_applications(id, organisation_name, official_email, status, submitted_at, application_data, created_at, updated_at)
-     VALUES($1, $2, $3, 'pending_review', now(), $4, now(), now())
+    `INSERT INTO organisation_applications
+       (id, applicant_user_id, organisation_name, official_email, status, submitted_at, application_data, created_at, updated_at)
+     VALUES($1, $2, $3, $4, 'pending_review', now(), $5, now(), now())
      RETURNING *`,
     [
       id,
+      input.applicantUserId ?? null,
       input.organisationName.trim(),
       input.officialEmail.trim().toLowerCase(),
       applicationData,
     ]
   );
   return created.rows[0];
+}
+
+export async function listApplicantOrganisationApplications(userId: string) {
+  const result = await pool.query(
+    `SELECT id, organisation_id AS "organisationId", organisation_name AS "organisationName",
+            official_email AS "officialEmail", status, submitted_at AS "submittedAt",
+            reviewed_at AS "reviewedAt", review_reason AS "reviewReason",
+            created_at AS "createdAt", updated_at AS "updatedAt"
+       FROM organisation_applications
+      WHERE applicant_user_id=$1
+      ORDER BY COALESCE(submitted_at,created_at) DESC`,
+    [userId],
+  );
+  return result.rows;
 }
 
 export async function reviewOrganisationApplication(input: { id: string; status: "approved" | "rejected" | "documents_required"; reason: string; actorUserId: string; organisationId: string; membershipId: string | null; requestId: string | null }) {
@@ -971,6 +1015,36 @@ export async function reviewOrganisationApplication(input: { id: string; status:
           VALUES('external',$1,$2,$3,'approved',now(),jsonb_build_object('applicationId',$4)) RETURNING id`,
         [application.organisation_name, `organisation-${input.id.toLowerCase()}`, application.official_email, input.id]);
         linkedOrganisationId = created.rows[0].id;
+      }
+      if (application.applicant_user_id) {
+        const organisationRole = await client.query(
+          `INSERT INTO admin_roles
+             (id,organisation_id,scope,code,name,description,is_system,is_super_admin)
+           VALUES
+             ($1,$2,'organisation','organisation_owner','Organisation Owner',
+              'Designated owner of this approved organisation.',true,false)
+           ON CONFLICT (organisation_id,scope,code) DO UPDATE
+             SET name=EXCLUDED.name,description=EXCLUDED.description,updated_at=now()
+           RETURNING id`,
+          [`role_organisation_owner_${linkedOrganisationId}`, linkedOrganisationId],
+        );
+        await client.query(
+          `INSERT INTO admin_role_permissions(role_id,permission_id)
+           SELECT $1,p.id FROM admin_permissions p
+            WHERE p.code IN ('dashboard.view','employees.view')
+           ON CONFLICT DO NOTHING`,
+          [organisationRole.rows[0].id],
+        );
+        await client.query(
+          `INSERT INTO organisation_memberships
+             (organisation_id,user_id,role_id,status,accepted_at)
+           VALUES ($1,$2,$3,'active',now())
+           ON CONFLICT (organisation_id,user_id) DO UPDATE
+             SET role_id=EXCLUDED.role_id,updated_at=now()
+           WHERE organisation_memberships.status='active'`,
+          [linkedOrganisationId, application.applicant_user_id, organisationRole.rows[0].id],
+        );
+
       }
     }
     const updated = await client.query(`UPDATE organisation_applications SET organisation_id=$2,status=$3,reviewed_by=$4,
@@ -2084,19 +2158,20 @@ export async function setOrganisationOperationalSetting(input: OrganisationOpera
     await client.query("BEGIN");
     const organisation = await client.query("SELECT id FROM organisations WHERE id=$1 AND status='approved' FOR SHARE", [input.organisationId]);
     if (!organisation.rowCount) throw new Error("ORGANISATION_NOT_APPROVED");
-    const previous = await client.query("SELECT id,value,version FROM organisation_settings WHERE organisation_id=$1 AND setting_key=$2 FOR UPDATE", [input.organisationId, input.settingKey]);
+    const previous = await client.query("SELECT value FROM organisation_settings WHERE organisation_id=$1 AND setting_key=$2 FOR UPDATE", [input.organisationId, input.settingKey]);
     const saved = await client.query(`INSERT INTO organisation_settings(organisation_id,setting_key,value,updated_by)
       VALUES($1,$2,$3,$4) ON CONFLICT (organisation_id,setting_key) DO UPDATE SET value=EXCLUDED.value,
-      version=organisation_settings.version+1,updated_by=EXCLUDED.updated_by,updated_at=now()
-      RETURNING id,organisation_id AS "organisationId",setting_key AS "settingKey",value,version,updated_at AS "updatedAt"`,
+      updated_by=EXCLUDED.updated_by,updated_at=now()
+      RETURNING organisation_id AS "organisationId",setting_key AS "settingKey",value,updated_at AS "updatedAt"`,
     [input.organisationId, input.settingKey, input.value, input.actorUserId]);
+    const settingId = `${input.organisationId}:${input.settingKey}`;
     await client.query(`INSERT INTO admin_audit_events(organisation_id,actor_user_id,membership_id,action,permission_code,target_type,target_id,outcome,request_id,changes,metadata)
       VALUES($1,$2,$3,'admin.organisation_setting_updated','settings.manage','organisation_setting',$4,'success',$5,$6,$7)`,
-    [input.actorOrganisationId, input.actorUserId, input.membershipId, saved.rows[0].id, input.requestId,
-      { settingKey: input.settingKey, previousVersion: previous.rows[0]?.version ?? null, nextVersion: saved.rows[0].version },
+    [input.actorOrganisationId, input.actorUserId, input.membershipId, settingId, input.requestId,
+      { settingKey: input.settingKey, previousValue: previous.rows[0]?.value ?? null, nextValue: input.value },
       { reason: input.reason, targetOrganisationId: input.organisationId }]);
     await client.query("COMMIT");
-    return saved.rows[0];
+    return { id: settingId, ...saved.rows[0] };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
@@ -2116,8 +2191,13 @@ export async function getGlobalOperationsMap(input: { country?: string; regionId
     `SELECT mr.id, mr.name, mr.code, mr.country_code AS country, mr.type, mr.latitude, mr.longitude,
        o.id AS organisation_id,
        o.name AS organisation_name,
-       (SELECT count(DISTINCT sra.seller_id)::int FROM seller_region_assignments sra WHERE sra.region_id=mr.id AND sra.status='active') AS sellers,
-       (SELECT count(*)::int FROM commerce_products p WHERE p.region_id=mr.id) AS products
+        (SELECT count(DISTINCT sra.seller_id)::int FROM seller_region_assignments sra
+          JOIN users seller ON seller.id=sra.seller_id AND seller.auth_method IS DISTINCT FROM 'catalog_seed'
+          WHERE sra.region_id=mr.id AND sra.status='active' AND sra.can_publish=true
+            AND (sra.effective_at IS NULL OR sra.effective_at<=now())
+            AND (sra.expires_at IS NULL OR sra.expires_at>now())) AS sellers,
+        (SELECT count(*)::int FROM commerce_products p JOIN users u ON u.id=p.farmer_id
+          WHERE p.region_id=mr.id AND u.auth_method IS DISTINCT FROM 'catalog_seed' AND ${productPublicVisibilitySql("p", "u")}) AS products
      FROM market_regions mr
      LEFT JOIN organisation_region_assignments ora ON mr.id=ora.region_id AND ora.status='active'
      LEFT JOIN organisations o ON o.id=ora.organisation_id AND o.status='approved'
@@ -2126,25 +2206,35 @@ export async function getGlobalOperationsMap(input: { country?: string; regionId
     values
   );
 
+  const regionIds = result.rows.map((row: Record<string, unknown>) => String(row.id));
   const totals = await pool.query(
-    `SELECT count(*)::int AS orders,
-       COALESCE(sum(total_minor) FILTER (WHERE currency='GBP' AND status NOT IN ('cancelled','refunded')),0)::text AS revenue_minor
-     FROM commerce_orders`
-  );
-
-  const totalSellers = await pool.query(
-    `SELECT count(DISTINCT id)::int AS total FROM users WHERE role IN ('farmer', 'seller')`
-  );
-
-  const totalProducts = await pool.query(
-    `SELECT count(*)::int AS total FROM commerce_products`
+    `SELECT
+       (SELECT count(DISTINCT sra.seller_id)::int FROM seller_region_assignments sra
+         JOIN users seller ON seller.id=sra.seller_id AND seller.auth_method IS DISTINCT FROM 'catalog_seed'
+         WHERE sra.region_id=ANY($1::varchar[]) AND sra.status='active' AND sra.can_publish=true
+           AND (sra.effective_at IS NULL OR sra.effective_at<=now())
+           AND (sra.expires_at IS NULL OR sra.expires_at>now())) AS sellers,
+       (SELECT count(*)::int FROM commerce_products p JOIN users u ON u.id=p.farmer_id
+         WHERE p.region_id=ANY($1::varchar[]) AND u.auth_method IS DISTINCT FROM 'catalog_seed' AND ${productPublicVisibilitySql("p", "u")}) AS products,
+       (SELECT count(DISTINCT o.id)::int FROM commerce_orders o
+         WHERE EXISTS (SELECT 1 FROM commerce_order_items oi JOIN commerce_products p ON p.id=oi.product_id
+           JOIN users seller ON seller.id=oi.seller_id AND seller.auth_method IS DISTINCT FROM 'catalog_seed'
+           WHERE oi.order_id=o.id AND p.region_id=ANY($1::varchar[]))) AS orders,
+       (SELECT COALESCE(sum(oi.unit_price_minor*oi.quantity),0)::text
+          FROM commerce_order_items oi
+          JOIN commerce_products p ON p.id=oi.product_id
+          JOIN users seller ON seller.id=oi.seller_id AND seller.auth_method IS DISTINCT FROM 'catalog_seed'
+          JOIN commerce_orders o ON o.id=oi.order_id
+         WHERE p.region_id=ANY($1::varchar[]) AND oi.currency='GBP'
+           AND o.status NOT IN ('cancelled','refunded')) AS revenue_minor`,
+    [regionIds],
   );
 
   const countries = await pool.query("SELECT DISTINCT country_code FROM market_regions WHERE active=true ORDER BY country_code");
 
   const settings = await pool.query(
-    `SELECT os.id, os.organisation_id AS "organisationId", o.name AS "organisationName",
-       os.setting_key AS "settingKey", os.value, os.version, os.updated_at AS "updatedAt"
+    `SELECT os.organisation_id AS "organisationId", o.name AS "organisationName",
+        os.setting_key AS "settingKey", os.value, os.updated_at AS "updatedAt"
      FROM organisation_settings os
      LEFT JOIN organisations o ON o.id=os.organisation_id
      ORDER BY os.updated_at DESC LIMIT 50`
@@ -2166,8 +2256,8 @@ export async function getGlobalOperationsMap(input: { country?: string; regionId
       products: Number(item.products || 0),
     })),
     totals: {
-      sellers: Math.max(result.rows.reduce((sum: number, item: Record<string, unknown>) => sum + Number(item.sellers || 0), 0), Number(totalSellers.rows[0]?.total || 0)),
-      products: Math.max(result.rows.reduce((sum: number, item: Record<string, unknown>) => sum + Number(item.products || 0), 0), Number(totalProducts.rows[0]?.total || 0)),
+      sellers: Number(totals.rows[0]?.sellers || 0),
+      products: Number(totals.rows[0]?.products || 0),
       orders: Number(totals.rows[0]?.orders || 0),
       revenue: Number(totals.rows[0]?.revenue_minor || 0) / 100,
     },

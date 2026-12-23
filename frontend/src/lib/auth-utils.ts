@@ -1,15 +1,24 @@
+import { getSafeAppReturnPath } from "@shared/auth-navigation";
+
 export function isUnauthorizedError(error: Error): boolean {
   return /^401: .*Unauthorized/.test(error.message);
 }
 
 export function getSafeReturnPath(value: string | null, fallback = "/"): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//")) return fallback;
-  return value;
+  return getSafeAppReturnPath(value, fallback);
+}
+
+export function getLoginReturnPath(
+  searchParams: Pick<URLSearchParams, "get">,
+  fallback = "/",
+): string {
+  const destination = searchParams.get("returnTo") || searchParams.get("next");
+  return getSafeReturnPath(destination, fallback);
 }
 
 export function getLoginPath(returnPath: string): string {
   const safe = getSafeReturnPath(returnPath, "/");
-  return `${safe.startsWith("/admin") ? "/admin/sign-in" : "/login"}?returnTo=${encodeURIComponent(safe)}`;
+  return `/login?returnTo=${encodeURIComponent(safe)}`;
 }
 
 // Redirect to login with a toast notification

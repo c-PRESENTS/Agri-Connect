@@ -14,15 +14,16 @@ type CatalogOwnerRow = {
   last_name: string | null;
   avatar: string | null;
   profile_image_url: string | null;
-  location: string | null;
-  latitude: number | null;
-  longitude: number | null;
   rating: number | null;
   is_online: boolean | null;
   account_status: string;
   seller_enabled: boolean;
   role: string;
   publicly_verified: boolean;
+  public_location_label: string | null;
+  public_latitude: number | null;
+  public_longitude: number | null;
+  public_location_type: "business" | "farm" | "warehouse" | null;
 };
 
 function hydrateProduct(row: Record<string, any>): Product {
@@ -45,6 +46,7 @@ function hydrateProduct(row: Record<string, any>): Product {
     farmerLocation: row.seller_location ?? "",
     farmerLatitude: row.seller_latitude == null ? 0 : Number(row.seller_latitude),
     farmerLongitude: row.seller_longitude == null ? 0 : Number(row.seller_longitude),
+    farmerLocationType: row.seller_location_type ?? undefined,
     farmerRating: row.seller_rating == null ? 0 : Number(row.seller_rating),
     farmerIsOnline: row.seller_is_online === true,
     farmerIsVerified: row.seller_is_verified === true,
@@ -68,9 +70,10 @@ function hydrateProduct(row: Record<string, any>): Product {
 const SELLER_LOCATION_SELECT = `
   COALESCE(NULLIF(u.name,''), NULLIF(concat_ws(' ',u.first_name,u.last_name),''), u.email) AS seller_name,
   COALESCE(u.avatar,u.profile_image_url) AS seller_avatar,
-  u.location AS seller_location,
-  u.latitude AS seller_latitude,
-  u.longitude AS seller_longitude,
+  CASE WHEN sbp.public_location_visibility IN ('city','region') THEN sbp.public_location_label END AS seller_location,
+  CASE WHEN sbp.public_location_visibility IN ('city','region') THEN sbp.public_latitude END AS seller_latitude,
+  CASE WHEN sbp.public_location_visibility IN ('city','region') THEN sbp.public_longitude END AS seller_longitude,
+  CASE WHEN sbp.public_location_visibility IN ('city','region') THEN sbp.public_location_type END AS seller_location_type,
   u.rating AS seller_rating,
   u.is_online AS seller_is_online,
   (u.account_status='active' AND EXISTS (
@@ -98,35 +101,60 @@ function hydrateOrder(row: Record<string, any>): Order {
   } as Order;
 }
 
+const PRODUCT_CACHE_TTL_MS = 30_000;
+
+type ProductListCacheEntry = {
+  data: Product[];
+  expiresAt: number;
+};
+
+let publicProductsCache: ProductListCacheEntry | null = null;
+let publicProductsInFlight: Promise<Product[]> | null = null;
+let verifiedSellerProductsCache: ProductListCacheEntry | null = null;
+let verifiedSellerProductsInFlight: Promise<Product[]> | null = null;
+
+export function invalidateProductCache(): void {
+  publicProductsCache = null;
+  verifiedSellerProductsCache = null;
+}
+
 export class CommerceRepository {
-  async seedProducts(products: Product[]): Promise<void> {
-    if (products.length === 0) return;
+  async seedProducts(products: Product[]): Promise<boolean> {
+    if (products.length === 0) return false;
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
       const ownerResult = (await client.query(
         `SELECT u.id,u.email,u.name,u.first_name,u.last_name,u.avatar,u.profile_image_url,
-                u.location,u.latitude,u.longitude,u.rating,u.is_online,u.account_status,
+                u.rating,u.is_online,u.account_status,
                 u.seller_enabled,u.role,
+                CASE WHEN sbp.public_location_visibility IN ('city','region') THEN sbp.public_location_label END AS public_location_label,
+                CASE WHEN sbp.public_location_visibility IN ('city','region') THEN sbp.public_latitude END AS public_latitude,
+                CASE WHEN sbp.public_location_visibility IN ('city','region') THEN sbp.public_longitude END AS public_longitude,
+                CASE WHEN sbp.public_location_visibility IN ('city','region') THEN sbp.public_location_type END AS public_location_type,
                 EXISTS (
                   SELECT 1 FROM seller_verification_cases svc
                   WHERE svc.seller_id=u.id AND svc.status='verified'
                     AND (svc.expires_at IS NULL OR svc.expires_at>now())
                 ) AS publicly_verified
-           FROM users u
+            FROM users u
+            LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
           WHERE lower(u.email)=lower($1)
           LIMIT 1`,
         [configuredCatalogOwnerEmail()],
       )) as { rows: CatalogOwnerRow[] };
       const owner = ownerResult.rows[0];
-      if (!owner) {
-        throw new Error(`Canonical catalogue owner account was not found: ${configuredCatalogOwnerEmail()}`);
-      }
-      if (owner.account_status !== "active" || (!owner.seller_enabled && owner.role !== "farmer")) {
-        throw new Error(`Canonical catalogue owner is not an active seller: ${configuredCatalogOwnerEmail()}`);
-      }
-      if (!owner.publicly_verified) {
-        throw new Error(`Canonical catalogue owner is not verified: ${configuredCatalogOwnerEmail()}`);
+      const ownerUnavailableReason = !owner
+        ? "configured seller account is missing"
+        : owner.account_status !== "active" || (!owner.seller_enabled && owner.role !== "farmer")
+          ? "configured seller account is not active"
+          : !owner.publicly_verified
+            ? "configured seller account is not verified"
+            : undefined;
+      if (ownerUnavailableReason) {
+        await client.query("ROLLBACK");
+        console.warn(`[catalog] Sample catalog seed skipped: ${ownerUnavailableReason}. Existing product reads remain available.`);
+        return false;
       }
 
       const ownerName =
@@ -134,9 +162,6 @@ export class CommerceRepository {
         [owner.first_name, owner.last_name].filter(Boolean).join(" ").trim() ||
         owner.email;
       const ownerAvatar = owner.avatar || owner.profile_image_url || "";
-      const ownerLocation = owner.location?.trim() || "";
-      const ownerLatitude = owner.latitude == null ? 0 : Number(owner.latitude);
-      const ownerLongitude = owner.longitude == null ? 0 : Number(owner.longitude);
       const ownerRating = owner.rating == null ? 0 : Number(owner.rating);
       const regionResult = (await client.query(
         `SELECT sra.region_id
@@ -151,31 +176,86 @@ export class CommerceRepository {
       )) as { rows: Array<{ region_id: string }> };
       const ownerRegionId = regionResult.rows[0]?.region_id ?? null;
 
-      for (const product of products) {
-        const persistedProduct: Product = {
-          ...product,
-          farmerId: owner.id,
-          farmerName: ownerName,
-          farmerAvatar: ownerAvatar,
-          farmerLocation: ownerLocation,
-          farmerLatitude: ownerLatitude,
-          farmerLongitude: ownerLongitude,
-          farmerRating: ownerRating,
-          farmerIsOnline: owner.is_online === true,
-          farmerIsVerified: true,
-          regionId: ownerRegionId ?? undefined,
-        };
+      // Fast path: if every canonical product is already present for the current
+      // owner and region with matching owner name, skip the full upsert pass.
+      const productIds = products.map((p) => p.id);
+      const existingCheck = await client.query(
+        `SELECT COUNT(*)::int AS matched
+           FROM commerce_products
+          WHERE id = ANY($1::text[])
+            AND farmer_id = $2
+            AND region_id IS NOT DISTINCT FROM $3
+            AND product_data->>'farmerName' = $4`,
+        [productIds, owner.id, ownerRegionId, ownerName],
+      );
+      if (Number(existingCheck.rows[0]?.matched ?? 0) === products.length) {
+        await client.query("COMMIT");
+        return true;
+      }
+
+      const BATCH_SIZE = 200;
+      for (let offset = 0; offset < products.length; offset += BATCH_SIZE) {
+        const chunk = products.slice(offset, offset + BATCH_SIZE);
+        const ids: string[] = [];
+        const names: string[] = [];
+        const descriptions: string[] = [];
+        const priceMinors: string[] = [];
+        const units: string[] = [];
+        const stocks: number[] = [];
+        const categoryIds: string[] = [];
+        const subcategoryIds: string[] = [];
+        const productJsons: string[] = [];
+        const createdAts: string[] = [];
+        const isFeatureds: boolean[] = [];
+        const isFreshPicks: boolean[] = [];
+
+        for (const product of chunk) {
+          const persistedProduct: Product = {
+            ...product,
+            farmerId: owner.id,
+            farmerName: ownerName,
+            farmerAvatar: ownerAvatar,
+          farmerLocation: owner.public_location_label ?? "",
+          farmerLatitude: owner.public_latitude ?? 0,
+          farmerLongitude: owner.public_longitude ?? 0,
+          farmerLocationType: owner.public_location_type ?? undefined,
+            farmerRating: ownerRating,
+            farmerIsOnline: owner.is_online === true,
+            farmerIsVerified: true,
+            regionId: ownerRegionId ?? undefined,
+          };
+          ids.push(product.id);
+          names.push(product.name);
+          descriptions.push(product.description);
+          priceMinors.push(toMinor(product.price));
+          units.push(product.unit);
+          stocks.push(product.stock);
+          categoryIds.push(product.categoryId);
+          subcategoryIds.push(product.subcategoryId);
+          productJsons.push(JSON.stringify(persistedProduct));
+          createdAts.push(product.createdAt);
+          isFeatureds.push(product.isFeatured === true);
+          isFreshPicks.push(product.isFreshPick === true);
+        }
+
         await client.query(
           `INSERT INTO commerce_products
              (id, name, description, price_minor, currency, unit, stock, category_id,
               subcategory_id, farmer_id, product_data, region_id, moderation_status,
               reviewed_at, is_featured, is_fresh_pick, created_at, updated_at)
-           VALUES ($1,$2,$3,$4,'GBP',$5,$6,$7,$8,$9,$10::jsonb,$11,'approved',$12,$13,$14,$12,$12)
+           SELECT
+             t.id, t.name, t.description, t.price_minor, 'GBP', t.unit, t.stock,
+             t.category_id, t.subcategory_id, $13, t.product_data, $14, 'approved',
+             t.created_at, t.is_featured, t.is_fresh_pick, t.created_at, t.created_at
+           FROM UNNEST(
+             $1::text[], $2::text[], $3::text[], $4::bigint[], $5::text[], $6::int[],
+             $7::text[], $8::text[], $9::jsonb[], $10::timestamptz[], $11::boolean[], $12::boolean[]
+           ) AS t(id, name, description, price_minor, unit, stock, category_id, subcategory_id, product_data, created_at, is_featured, is_fresh_pick)
            ON CONFLICT (id) DO UPDATE SET
              farmer_id=EXCLUDED.farmer_id,
              region_id=EXCLUDED.region_id,
              product_data=commerce_products.product_data || jsonb_build_object(
-               'farmerId',$9::text,
+               'farmerId',$13::text,
                'farmerName',$15::text,
                'farmerAvatar',$16::text,
                'farmerLocation',$17::text,
@@ -184,35 +264,37 @@ export class CommerceRepository {
                'farmerRating',$20::double precision,
                'farmerIsOnline',$21::boolean,
                'farmerIsVerified',true,
-               'regionId',$11::text
+               'regionId',$14::text
              ),
              updated_at=now()`,
           [
-            product.id,
-            product.name,
-            product.description,
-            toMinor(product.price),
-            product.unit,
-            product.stock,
-            product.categoryId,
-            product.subcategoryId,
+            ids,
+            names,
+            descriptions,
+            priceMinors,
+            units,
+            stocks,
+            categoryIds,
+            subcategoryIds,
+            productJsons,
+            createdAts,
+            isFeatureds,
+            isFreshPicks,
             owner.id,
-            JSON.stringify(persistedProduct),
             ownerRegionId,
-            product.createdAt,
-            product.isFeatured === true,
-            product.isFreshPick === true,
             ownerName,
             ownerAvatar,
-            ownerLocation,
-            ownerLatitude,
-            ownerLongitude,
+            owner.public_location_label ?? "",
+            owner.public_latitude ?? 0,
+            owner.public_longitude ?? 0,
             ownerRating,
             owner.is_online === true,
           ],
         );
       }
       await client.query("COMMIT");
+      invalidateProductCache();
+      return true;
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
@@ -226,6 +308,7 @@ export class CommerceRepository {
       `SELECT p.*, ${SELLER_LOCATION_SELECT}
          FROM commerce_products p
          LEFT JOIN users u ON u.id=p.farmer_id
+         LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
         WHERE u.account_status='active'
         ORDER BY p.created_at DESC, p.id`,
     );
@@ -233,27 +316,57 @@ export class CommerceRepository {
   }
 
   async listPublicProducts(): Promise<Product[]> {
-    const result = await pool.query(
-      `SELECT p.*, ${SELLER_LOCATION_SELECT}
-         FROM commerce_products p
-         JOIN users u ON u.id=p.farmer_id
-        WHERE ${productPublicVisibilitySql("p", "u")}
-        ORDER BY p.created_at DESC, p.id`,
-    );
-    return result.rows.map(hydrateProduct);
+    if (publicProductsCache && publicProductsCache.expiresAt > Date.now()) {
+      return publicProductsCache.data.slice();
+    }
+    const pending =
+      publicProductsInFlight ??
+      (publicProductsInFlight = pool
+        .query(
+          `SELECT p.*, ${SELLER_LOCATION_SELECT}
+             FROM commerce_products p
+             JOIN users u ON u.id=p.farmer_id
+             LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
+            WHERE ${productPublicVisibilitySql("p", "u")}
+            ORDER BY p.created_at DESC, p.id`,
+        )
+        .then((result: { rows: Record<string, any>[] }) => {
+          const data = result.rows.map(hydrateProduct);
+          publicProductsCache = { data, expiresAt: Date.now() + PRODUCT_CACHE_TTL_MS };
+          return data;
+        })
+        .finally(() => {
+          publicProductsInFlight = null;
+        }));
+    return (await pending).slice();
   }
 
   async listVerifiedDatabaseSellerProducts(): Promise<Product[]> {
-    const result = await pool.query(
-      `SELECT p.*, ${SELLER_LOCATION_SELECT}
-         FROM commerce_products p
-         JOIN users u ON u.id=p.farmer_id
-        WHERE u.auth_method IS DISTINCT FROM 'catalog_seed'
-          AND (u.role='farmer' OR u.seller_enabled=true)
-          AND ${productPublicVisibilitySql("p", "u")}
-        ORDER BY p.created_at DESC,p.id`,
-    );
-    return result.rows.map(hydrateProduct);
+    if (verifiedSellerProductsCache && verifiedSellerProductsCache.expiresAt > Date.now()) {
+      return verifiedSellerProductsCache.data.slice();
+    }
+    const pending =
+      verifiedSellerProductsInFlight ??
+      (verifiedSellerProductsInFlight = pool
+        .query(
+          `SELECT p.*, ${SELLER_LOCATION_SELECT}
+             FROM commerce_products p
+             JOIN users u ON u.id=p.farmer_id
+             LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
+            WHERE u.auth_method IS DISTINCT FROM 'catalog_seed'
+              AND (u.role='farmer' OR u.seller_enabled=true)
+              AND ${productPublicVisibilitySql("p", "u")}
+            ORDER BY p.created_at DESC,p.id`,
+        )
+        .then((result: { rows: Record<string, any>[] }) => {
+          const data = result.rows.map(hydrateProduct);
+          verifiedSellerProductsCache = { data, expiresAt: Date.now() + PRODUCT_CACHE_TTL_MS };
+          return data;
+        })
+        .finally(() => {
+          verifiedSellerProductsInFlight = null;
+        }));
+    return (await pending).slice();
   }
 
   async listApprovedMarketplaceProducts(): Promise<Product[]> {
@@ -263,6 +376,7 @@ export class CommerceRepository {
          JOIN seller_region_assignments sra ON sra.seller_id=p.farmer_id AND sra.region_id=p.region_id
          JOIN market_regions r ON r.id=p.region_id AND r.active=true
          LEFT JOIN users u ON u.id=p.farmer_id
+         LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
         WHERE sra.status='active' AND sra.can_publish=true
           AND (sra.effective_at IS NULL OR sra.effective_at<=now())
           AND (sra.expires_at IS NULL OR sra.expires_at>now())
@@ -277,6 +391,7 @@ export class CommerceRepository {
       `SELECT p.*, ${SELLER_LOCATION_SELECT}
          FROM commerce_products p
          JOIN users u ON u.id=p.farmer_id
+         LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
         WHERE p.id=$1 AND ${productPublicVisibilitySql("p", "u")}`,
       [id],
     );
@@ -288,6 +403,7 @@ export class CommerceRepository {
       `SELECT p.*, ${SELLER_LOCATION_SELECT}
          FROM commerce_products p
          LEFT JOIN users u ON u.id=p.farmer_id
+         LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
         WHERE p.id=$1`,
       [id],
     );
@@ -335,11 +451,13 @@ export class CommerceRepository {
         product.createdAt,
       ],
     );
+    invalidateProductCache();
     return hydrateProduct(result.rows[0]);
   }
 
   async deleteProduct(id: string): Promise<boolean> {
     const result = await pool.query("DELETE FROM commerce_products WHERE id = $1", [id]);
+    if ((result.rowCount ?? 0) > 0) invalidateProductCache();
     return (result.rowCount ?? 0) > 0;
   }
 
@@ -363,6 +481,7 @@ export class CommerceRepository {
        JOIN commerce_cart_items ci ON ci.cart_id=c.id
        JOIN commerce_products p ON p.id=ci.product_id
        LEFT JOIN users u ON u.id=p.farmer_id
+       LEFT JOIN seller_business_profiles sbp ON sbp.seller_id=u.id
        WHERE c.user_id=$1
        ORDER BY ci.created_at`,
       [userId],
@@ -541,6 +660,7 @@ export class CommerceRepository {
         );
       }
       await client.query("COMMIT");
+      invalidateProductCache();
       return order;
     } catch (error) {
       await client.query("ROLLBACK");
@@ -624,6 +744,7 @@ export class CommerceRepository {
         [order.id, JSON.stringify(restored)],
       );
       await client.query("COMMIT");
+      invalidateProductCache();
       return restored;
     } catch (error) {
       await client.query("ROLLBACK");
@@ -653,6 +774,7 @@ export class CommerceRepository {
         );
       }
       await client.query("COMMIT");
+      if ((expired.rowCount ?? 0) > 0) invalidateProductCache();
       return expired.rowCount ?? 0;
     } catch (error) {
       await client.query("ROLLBACK");

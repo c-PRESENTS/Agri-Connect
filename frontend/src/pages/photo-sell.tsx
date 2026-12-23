@@ -9,6 +9,7 @@ import { hasSellerTaxonomyAccess } from "@/lib/categories";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import type { AIDetectionResult, Product } from "@shared/schema";
+import { useCurrency } from "@/contexts/currency-context";
 
 const MAX_LISTING_IMAGE_CHARS = 85_000;
 
@@ -63,6 +64,7 @@ export default function PhotoSell() {
   const { t } = useTranslation();
   const { toast } = useToast();
   const { user, isLoading } = useAuth();
+  const { currency } = useCurrency();
 
   const buildListingUrl = (data: ListingTarget) => {
     const productName = "productName" in data ? data.productName : data.name;
@@ -91,6 +93,7 @@ export default function PhotoSell() {
       name: data.productName.trim(),
       description: `Photo-Sell listing for ${data.productName.trim()}. Quality grade ${data.qualityGrade}. Estimated quantity ${data.estimatedQuantity}.`,
       price: Number(data.suggestedPrice),
+      currency,
       unit: data.unit.trim() || "kg",
       stock: stockFromDetectedQuantity(data.estimatedQuantity),
       categoryId: data.suggestedCategory,

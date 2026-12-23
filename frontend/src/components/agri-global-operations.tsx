@@ -37,14 +37,13 @@ import {
   RotateCcw,
   Search,
   Send,
-  Shield,
-  ShieldCheck,
+  Share2,
+  ShieldAlert,
   Sliders,
   SlidersHorizontal,
   Sparkles,
   Store,
-  ThermometerSnowflake,
-  Tractor,
+  Tag,
   TrendingUp,
   Truck,
   Users,
@@ -77,6 +76,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
@@ -101,7 +108,7 @@ export type GlobalOperationalSetting = {
   organisationName?: string;
   settingKey: string;
   value: Record<string, unknown>;
-  version: number;
+  version?: number;
   updatedAt: string;
 };
 
@@ -253,6 +260,17 @@ export function AgriGlobalOperations({
   const organisations = useMemo(() => organisationsData?.organisations ?? [], [organisationsData]);
   const regions = useMemo(() => mapData?.regions ?? [], [mapData]);
   const operationalSettings = useMemo(() => mapData?.operationalSettings ?? [], [mapData]);
+  const mapBounds = useMemo(() => {
+    const latitudeValues = regions.flatMap((region) => region.latitude == null ? [] : [region.latitude]);
+    const longitudeValues = regions.flatMap((region) => region.longitude == null ? [] : [region.longitude]);
+    const minLat = latitudeValues.length ? Math.min(...latitudeValues) : -90;
+    const maxLat = latitudeValues.length ? Math.max(...latitudeValues) : 90;
+    const minLng = longitudeValues.length ? Math.min(...longitudeValues) : -180;
+    const maxLng = longitudeValues.length ? Math.max(...longitudeValues) : 180;
+    const latPadding = Math.max(1, (maxLat - minLat) * 0.1);
+    const lngPadding = Math.max(1, (maxLng - minLng) * 0.1);
+    return { minLat: minLat - latPadding, maxLat: maxLat + latPadding, minLng: minLng - lngPadding, maxLng: maxLng + lngPadding };
+  }, [regions]);
 
   // Set default organisation if not selected
   const activeOrganisation = organisationId || organisations[0]?.id || "";
@@ -354,36 +372,39 @@ export function AgriGlobalOperations({
     },
   });
 
-  // Copy helper
-  const copyText = (txt?: string | null, label = "Text") => {
-    if (!txt) return;
-    navigator.clipboard.writeText(txt);
-    toast({ title: `${label} Copied`, description: txt });
+  const canManage = permissions.includes("settings.manage");
+
+  const handleExportCsv = () => {
+    const headers = ["Hub Name", "Code", "Country", "Type", "Latitude", "Longitude", "Sellers", "Products"];
+    const escapeCsv = (value: unknown) => `"${String(value ?? "").replaceAll('"', '""')}"`;
+    const rows = regions.map((region) => [
+      region.name,
+      region.code,
+      region.country,
+      region.type || "Zone",
+      region.latitude,
+      region.longitude,
+      region.sellers,
+      region.products,
+    ]);
+    const csv = [headers, ...rows].map((row) => row.map(escapeCsv).join(",")).join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `agriconnect-regions-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    toast({ title: "CSV exported", description: `Exported ${regions.length} regional hub records.` });
   };
 
-  // Export CSV
-  const handleExportCsv = () => {
-    const headers = ["Hub Name", "Code", "Country", "Type", "Latitude", "Longitude", "Sellers / Farmers", "Catalogue Products"];
-    const rows = regions.map((r) => [
-      `"${r.name}"`,
-      `"${r.code}"`,
-      `"${r.country}"`,
-      `"${r.type || "Zone"}"`,
-      `"${r.latitude ?? ""}"`,
-      `"${r.longitude ?? ""}"`,
-      `"${r.sellers}"`,
-      `"${r.products}"`,
-    ]);
-
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((row) => row.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `agriconnect-global-operations-${new Date().toISOString().split("T")[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    toast({ title: "CSV Exported", description: `Exported ${regions.length} regional hub records.` });
+  const copyText = async (text: string, label = "Text") => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast({ title: `${label} copied` });
+    } catch {
+      toast({ title: "Copy failed", description: "Clipboard access is unavailable.", variant: "destructive" });
+    }
   };
 
   if (isLoading) {
@@ -415,38 +436,314 @@ export function AgriGlobalOperations({
   }
 
   return (
-    <div
-      className="flex w-full flex-col gap-3 pb-1 lg:min-h-[calc(100dvh-7.5rem)]"
-      data-testid="admin-global-operations"
-    >
-      {/* Top Banner & Command Station (High-Contrast Emerald Gradient Banner) */}
-      <div className="relative overflow-hidden rounded-2xl border border-emerald-900/15 bg-gradient-to-br from-[#053f36] via-[#094d42] to-[#12584c] p-3.5 text-white shadow-xl shadow-emerald-950/15">
-        <div className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-lime-400/10 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-16 left-1/3 h-56 w-56 rounded-full bg-emerald-300/10 blur-2xl" />
+    <div className="space-y-6 pb-12">
+      {/* Header Banner */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-700">
+            <span>Platform Super-Admin</span>
+            <span>/</span>
+            <span>Global Operations</span>
+          </div>
+          <h1 className="mt-1 text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">
+            Global Marketplace Coverage
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Review database-backed country and region activity, provider capability, and audited organization settings.
+          </p>
+        </div>
 
-        <div className="relative z-10 flex flex-col justify-between gap-2.5 lg:flex-row lg:items-center">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="flex items-center gap-1.5 rounded-full border border-lime-400/30 bg-lime-400/15 px-2.5 py-0.5 text-[11px] font-black uppercase tracking-wider text-lime-300 backdrop-blur-md">
-                <Globe2 className="h-3 w-3" /> Sovereign Trade Lanes & FX
-              </span>
-              <span className="flex items-center gap-1.5 rounded-full border border-white/20 bg-black/25 px-2.5 py-0.5 text-[11px] font-bold text-white/90">
-                <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-                </span>
-                Live Geo-Telemetry Active
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => refetch()}
+            disabled={isFetching}
+            className="h-9 gap-1.5 border-slate-300 bg-white font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
+            <span>Refresh Telemetry</span>
+          </Button>
+        </div>
+      </div>
+
+      {/* Top 6 KPI Metric Cards */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <StatCard
+          title="GBP Order Value"
+          value={formatCurrency(mapData?.totals.revenue ?? 0, mapData?.currency)}
+          subtitle="Selected regions; GBP orders only"
+          icon={DollarSign}
+          iconBg="bg-emerald-50"
+          iconColor="text-[#078c52]"
+        />
+        <StatCard
+          title="Total Orders"
+          value={(mapData?.totals.orders ?? 0).toLocaleString()}
+          subtitle="Orders with items in selected regions"
+          icon={PackageCheck}
+          iconBg="bg-slate-100"
+          iconColor="text-slate-700"
+        />
+        <StatCard
+          title="Market Regions"
+          value={regions.length.toLocaleString()}
+          subtitle="Configured database regions"
+          icon={Globe2}
+          iconBg="bg-blue-50"
+          iconColor="text-blue-600"
+        />
+        <StatCard
+          title="Regional Sellers"
+          value={(mapData?.totals.sellers ?? 0).toLocaleString()}
+          subtitle="Active publish assignments"
+          icon={Users}
+          iconBg="bg-amber-50"
+          iconColor="text-amber-600"
+        />
+        <StatCard
+          title="Public Products"
+          value={(mapData?.totals.products ?? 0).toLocaleString()}
+          subtitle="Approved, visible listings"
+          icon={Store}
+          iconBg="bg-teal-50"
+          iconColor="text-teal-600"
+        />
+        <StatCard
+          title="Active Overrides"
+          value={operationalSettings.length.toLocaleString()}
+          subtitle="Saved organization settings"
+          icon={SlidersHorizontal}
+          iconBg="bg-purple-50"
+          iconColor="text-purple-600"
+        />
+      </div>
+
+      {/* Country / Region Filter Bar */}
+      <Card className="border border-emerald-950/10 bg-white shadow-sm">
+        <CardContent className="p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Country:</span>
+                <Select
+                  value={country}
+                  onValueChange={(val) => {
+                    setCountry(val);
+                    setSelectedRegionId("all");
+                  }}
+                >
+                  <SelectTrigger className="h-9 w-[150px] text-xs font-semibold">
+                    <SelectValue placeholder="Country" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">All Countries</SelectItem>
+                    {(mapData?.countries ?? []).map((c) => (
+                      <SelectItem key={c} value={c}>
+                        {c}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Regional Hub:</span>
+                <Select
+                  value={selectedRegionId}
+                  onValueChange={(val) => {
+                    setSelectedRegionId(val);
+                    const target = regions.find((r) => r.id === val);
+                    setSelectedHub(target || null);
+                  }}
+                >
+                  <SelectTrigger className="h-9 min-w-[240px] text-xs font-semibold">
+                    <SelectValue placeholder="All Regions" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Regional Market Hubs ({regions.length})</SelectItem>
+                    {regions.map((r) => (
+                      <SelectItem key={r.id} value={r.id}>
+                        {r.name} ({r.code})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 text-xs font-bold text-slate-600">
+              <span className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                Database telemetry loaded
               </span>
             </div>
-            <h1 className="mt-1 text-lg font-black tracking-tight text-white sm:text-xl">
-              Global Control Centre & Trade Lanes
-            </h1>
-            <p className="mt-0.5 max-w-2xl text-xs font-medium text-emerald-100/85">
-              Monitor sovereign market zones, configure high-security multi-currency FX corridors, adjust regional freight rules, and govern cross-border compliance.
-            </p>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Regional Operations Visual Radar Map */}
+      <Card className="overflow-hidden border border-emerald-950/10 bg-white shadow-sm">
+        <CardHeader className="border-b border-slate-100 bg-slate-50/70 p-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-100 text-emerald-800">
+                <MapPinned className="h-4 w-4" />
+              </div>
+              <div>
+                <CardTitle className="text-sm font-black text-slate-900">
+                  Regional Activity & Geo-Distribution
+                </CardTitle>
+                <p className="text-[11px] text-slate-500">
+                  Region coordinates and current seller/listing counts from the platform database.
+                </p>
+              </div>
+            </div>
+
+            <Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-emerald-800 text-[10px] font-bold">
+              {regions.length} Active Regions
+            </Badge>
+          </div>
+        </CardHeader>
+
+        <CardContent className="p-5 space-y-5">
+          {/* Interactive Visual Map Canvas */}
+          <div className="relative h-72 w-full overflow-hidden rounded-2xl border border-emerald-200 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-emerald-100/70 via-teal-50/50 to-emerald-950/5 shadow-inner">
+            {/* Grid overlay */}
+            <div className="absolute inset-0 bg-[linear-gradient(to_right,#053f360a_1px,transparent_1px),linear-gradient(to_bottom,#053f360a_1px,transparent_1px)] bg-[size:24px_24px]" />
+
+            {/* Region Markers */}
+            {regions.map((marker) => {
+              const topPercent = marker.latitude != null
+                ? Math.min(90, Math.max(10, ((mapBounds.maxLat - marker.latitude) / (mapBounds.maxLat - mapBounds.minLat)) * 80 + 10))
+                : 50;
+              const leftPercent = marker.longitude != null
+                ? Math.min(90, Math.max(10, ((marker.longitude - mapBounds.minLng) / (mapBounds.maxLng - mapBounds.minLng)) * 80 + 10))
+                : 50;
+
+              const isSelected = selectedHub?.id === marker.id || selectedRegionId === marker.id;
+
+              return (
+                <button
+                  key={marker.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedHub(marker);
+                    setSelectedRegionId(marker.id);
+                  }}
+                  className={`group absolute -translate-x-1/2 -translate-y-1/2 rounded-xl transition-all duration-200 z-10 flex items-center gap-1.5 px-2.5 py-1.5 shadow-md ${
+                    isSelected
+                      ? "bg-[#053f36] text-white ring-4 ring-lime-400 scale-110"
+                      : "bg-white text-slate-800 border border-emerald-300 hover:bg-emerald-50 hover:scale-105"
+                  }`}
+                  style={{ top: `${topPercent}%`, left: `${leftPercent}%` }}
+                >
+                  <span className={`h-2 w-2 rounded-full ${isSelected ? "bg-lime-400 animate-ping" : "bg-emerald-600"}`} />
+                  <div className="text-left">
+                    <p className="text-[10px] font-black leading-none">{marker.name.split(" ")[0]}</p>
+                    <p className={`text-[8px] font-mono leading-none mt-0.5 ${isSelected ? "text-lime-200" : "text-slate-400"}`}>
+                      {marker.products} prods · {marker.sellers} farms
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+
+            {regions.length === 0 && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center text-slate-500">
+                <MapPin className="h-7 w-7 text-emerald-700" />
+                <p className="text-sm font-bold text-slate-700">No regional market hubs configured</p>
+                <p className="max-w-md text-xs">The map will populate when real regions with coordinates are added to the database.</p>
+              </div>
+            )}
+
+            {selectedHub && (
+              <div className="absolute top-3 right-3 rounded-lg bg-[#053f36] text-white p-3 text-xs shadow-lg max-w-xs border border-lime-400/30">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-black text-lime-300">{selectedHub.name}</p>
+                    <p className="text-[10px] text-white/70">{selectedHub.code} · {selectedHub.country}</p>
+                  </div>
+                  <button onClick={() => setSelectedHub(null)} className="text-white/60 hover:text-white">
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-2 text-center text-[10px] pt-2 border-t border-white/10">
+                  <div className="bg-white/10 p-1.5 rounded">
+                    <span className="font-bold text-lime-300">{selectedHub.sellers}</span> Sellers
+                  </div>
+                  <div className="bg-white/10 p-1.5 rounded">
+                    <span className="font-bold text-lime-300">{selectedHub.products}</span> Products
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          {/* Regional Hubs Cards Grid */}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {regions.map((hub) => {
+              const isSelected = selectedHub?.id === hub.id || selectedRegionId === hub.id;
+              return (
+                <div
+                  key={hub.id}
+                  onClick={() => {
+                    setSelectedHub(hub);
+                    setSelectedRegionId(hub.id);
+                  }}
+                  className={`cursor-pointer rounded-xl border p-3.5 transition-all ${
+                    isSelected
+                      ? "border-[#053f36] bg-emerald-50/70 ring-2 ring-[#053f36]/20 shadow-sm"
+                      : "border-slate-200 bg-white hover:border-emerald-300 hover:bg-slate-50/60"
+                  }`}
+                >
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <p className="font-bold text-slate-900 text-xs">{hub.name}</p>
+                      <p className="text-[10px] font-mono text-slate-400">{hub.code} · {hub.country}</p>
+                    </div>
+                    <Badge variant="outline" className="text-[9px] font-bold border-emerald-200 bg-white text-emerald-800">
+                      {hub.type?.replaceAll("_", " ") || "—"}
+                    </Badge>
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-2 text-center text-xs">
+                    <div>
+                      <span className="block font-black text-slate-900">{hub.sellers}</span>
+                      <span className="text-[10px] text-slate-500">Farmers</span>
+                    </div>
+                    <div>
+                      <span className="block font-black text-slate-900">{hub.products}</span>
+                      <span className="text-[10px] text-slate-500">Products</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            {regions.length === 0 && (
+              <p className="col-span-full py-3 text-center text-xs text-slate-500">No regional hub records are available.</p>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Operational Overrides & Platform Switches Section */}
+      <div className="grid gap-6 lg:grid-cols-3">
+        {/* Currency & Freight Overrides Form (2 Columns) */}
+        <Card className="border border-emerald-950/10 bg-white shadow-sm lg:col-span-3">
+          <CardHeader className="border-b border-slate-100 bg-slate-50/70 p-4">
+            <div className="flex items-center gap-2">
+              <SlidersHorizontal className="h-4 w-4 text-emerald-700" />
+              <CardTitle className="text-sm font-black text-slate-900">
+                Auditable Operational Overrides & FX Corridors
+              </CardTitle>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Changes are server-validated, attributed per organization, and permanently immutably logged in the platform audit trail.
+            </p>
+          </CardHeader>
+
+          <CardContent className="flex flex-wrap items-center gap-2.5">
             <Button
               variant="outline"
               onClick={async () => {
@@ -472,26 +769,26 @@ export function AgriGlobalOperations({
               <Download className="h-4.5 w-4.5" />
               <span>Export CSV</span>
             </Button>
-          </div>
-        </div>
+          </CardContent>
+        </Card>
 
         {/* Quick Highlights Ribbon */}
-        <div className="mt-3 grid grid-cols-2 gap-2.5 border-t border-white/15 pt-2 text-sm sm:grid-cols-4">
-          <div className="flex items-center gap-2 text-white/90">
+        <div className="col-span-full mt-3 grid grid-cols-2 gap-2.5 border-t border-slate-200 pt-2 text-sm sm:grid-cols-4">
+          <div className="flex items-center gap-2 text-slate-700">
             <Coins className="h-4.5 w-4.5 text-lime-300 shrink-0" />
-            <span>Global Volume: <b className="text-white font-black">{formatCurrency(mapData?.totals.revenue ?? 0, mapData?.currency)}</b></span>
+            <span>Global Volume: <b className="font-black text-slate-900">{formatCurrency(mapData?.totals.revenue ?? 0, mapData?.currency)}</b></span>
           </div>
-          <div className="flex items-center gap-2 text-white/90">
+          <div className="flex items-center gap-2 text-slate-700">
             <Globe className="h-4.5 w-4.5 text-emerald-300 shrink-0" />
-            <span>Sovereign Hubs: <b className="text-white font-black">{regions.length} Active Zones</b></span>
+            <span>Sovereign Hubs: <b className="font-black text-slate-900">{regions.length} Active Zones</b></span>
           </div>
-          <div className="flex items-center gap-2 text-white/90">
+          <div className="flex items-center gap-2 text-slate-700">
             <Users className="h-4.5 w-4.5 text-amber-300 shrink-0" />
-            <span>Verified Producer: <b className="text-white font-black">Harsh Gavand (Mumbai)</b></span>
+            <span>Verified Producer: <b className="font-black text-slate-900">Verified sellers in selected regions</b></span>
           </div>
-          <div className="flex items-center gap-2 text-white/90">
+          <div className="flex items-center gap-2 text-slate-700">
             <SlidersHorizontal className="h-4.5 w-4.5 text-lime-300 shrink-0" />
-            <span>Audited Overrides: <b className="text-white font-black">{operationalSettings.length} Active Rules</b></span>
+            <span>Audited Overrides: <b className="font-black text-slate-900">{operationalSettings.length} Active Rules</b></span>
           </div>
         </div>
       </div>
@@ -766,7 +1063,7 @@ export function AgriGlobalOperations({
                             </span>
                           </td>
                           <td className="px-3.5 py-2.5 text-center font-black text-emerald-800 text-sm">
-                            v{setting.version}
+                            {setting.version ? `v${setting.version}` : "—"}
                           </td>
                           <td className="px-3.5 py-2.5 text-right text-xs text-slate-500 font-semibold">
                             {timeAgo(setting.updatedAt)}
@@ -1187,7 +1484,15 @@ export function AgriGlobalOperations({
 
               <div className="flex gap-2 pt-1">
                 <Button
-                  disabled={!auditReason.trim() || saveSettingMutation.isPending}
+                  disabled={
+                    !canManage ||
+                    !activeOrganisation ||
+                    !auditReason.trim() ||
+                    !/^[A-Z]{3}$/.test(sourceCurrency) ||
+                    !/^[A-Z]{3}$/.test(targetCurrency) ||
+                    !(Number(exchangeRate) > 0) ||
+                    saveSettingMutation.isPending
+                  }
                   onClick={() =>
                     saveSettingMutation.mutate({
                       organisationId: activeOrganisation,
@@ -1203,7 +1508,13 @@ export function AgriGlobalOperations({
                 </Button>
                 <Button
                   variant="outline"
-                  disabled={!auditReason.trim() || saveSettingMutation.isPending}
+                  disabled={
+                    !canManage ||
+                    !activeOrganisation ||
+                    !auditReason.trim() ||
+                    (shippingFee !== "" && (!Number.isInteger(Number(shippingFee)) || Number(shippingFee) < 0)) ||
+                    saveSettingMutation.isPending
+                  }
                   onClick={() =>
                     saveSettingMutation.mutate({
                       organisationId: activeOrganisation,
@@ -1219,66 +1530,45 @@ export function AgriGlobalOperations({
                 </Button>
               </div>
             </div>
-          </Card>
+        </Card>
 
-          {/* 5. Regional Marketplace Health Status (Matches "MARKETPLACE STATUS - COIMBATORE" in Screenshot 1!) */}
-          <Card className="border border-emerald-950/10 bg-white p-3.5 shadow-xs rounded-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-              <h3 className="text-sm font-black text-slate-900 uppercase tracking-wider">Marketplace Status</h3>
-              <span className="text-xs font-bold text-emerald-700">Mumbai Corridor</span>
-            </div>
-            <div className="grid grid-cols-4 gap-1.5 pt-2.5 text-center">
-              <div>
-                <span className="block text-base font-black text-slate-900">1</span>
-                <span className="text-[10px] sm:text-xs font-bold text-slate-500 uppercase">Sellers</span>
-              </div>
-              <div>
-                <span className="block text-base font-black text-emerald-700">1,642</span>
-                <span className="text-[10px] sm:text-xs font-bold text-slate-500 uppercase">Items</span>
-              </div>
-              <div>
-                <span className="block text-base font-black text-slate-900">31</span>
-                <span className="text-[10px] sm:text-xs font-bold text-slate-500 uppercase">Orders</span>
-              </div>
-              <div>
-                <span className="block text-base font-black text-slate-900">24.5h</span>
-                <span className="text-[10px] sm:text-xs font-bold text-slate-500 uppercase">SLA</span>
-              </div>
-            </div>
-          </Card>
-        </div>
       </div>
 
-      {/* Bottom Quick Actions Footer Bar (Exact 1:1 Match to Screenshot 1!) */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6 pt-1.5">
-        {[
-          { label: "Audit Corridors", sub: "Inspect trade logs", icon: ShieldCheck, tone: "text-emerald-700 bg-emerald-50", action: () => onNavigate?.("audit") },
-          { label: "Calibrate FX", sub: "Currency exchange", icon: Coins, tone: "text-amber-700 bg-amber-50", action: () => toast({ title: "FX Calibrator", description: "Use trade corridor calibration in the right intelligence rail." }) },
-          { label: "Manage Hubs", sub: "Territorial zones", icon: Globe2, tone: "text-blue-700 bg-blue-50", action: () => onNavigate?.("regions") },
-          { label: "Freight Presets", sub: "Logistics rules", icon: Truck, tone: "text-purple-700 bg-purple-50", action: () => onNavigate?.("logistics") },
-          { label: "Export Ledger", sub: "Download CSV", icon: Download, tone: "text-teal-700 bg-teal-50", action: handleExportCsv },
-          { label: "Trade Compliance", sub: "Zero-trust verified", icon: BadgeCheck, tone: "text-green-700 bg-green-50", action: () => toast({ title: "Trade Compliance", description: "All active trade lanes comply with zero-trust agrarian standards." }) },
-        ].map((btn) => {
-          const Icon = btn.icon;
-          return (
-            <Card
-              key={btn.label}
-              onClick={btn.action}
-              className="cursor-pointer border border-emerald-950/10 bg-white p-3 shadow-2xs transition-all hover:-translate-y-0.5 hover:shadow-sm rounded-xl select-none"
-            >
-              <div className="flex items-center gap-2.5">
-                <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${btn.tone}`}>
-                  <Icon className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <strong className="block text-base font-black text-slate-900 truncate">{btn.label}</strong>
-                  <span className="text-xs sm:text-[13px] text-slate-500 font-bold truncate block">{btn.sub}</span>
-                </div>
-              </div>
-            </Card>
-          );
-        })}
-      </div>
+      {/* Active Operational Overrides Audit Table */}
+      {operationalSettings.length > 0 && (
+        <Card className="overflow-hidden border border-emerald-950/10 bg-white shadow-sm">
+          <CardHeader className="border-b border-slate-100 bg-slate-50/70 p-4">
+            <CardTitle className="text-sm font-black text-slate-900">
+              Active Administrative Override Rules
+            </CardTitle>
+          </CardHeader>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50/80 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-4 py-3">Setting Key</th>
+                  <th className="px-4 py-3">Organisation</th>
+                  <th className="px-4 py-3">Configured Values</th>
+                  <th className="px-4 py-3 text-right">Updated At</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
+                {operationalSettings.map((setting) => (
+                  <tr key={`${setting.organisationId}:${setting.settingKey}`} className="hover:bg-slate-50">
+                    <td className="px-4 py-3 font-mono font-bold text-slate-900">{setting.settingKey}</td>
+                    <td className="px-4 py-3">{setting.organisationName || setting.organisationId}</td>
+                    <td className="px-4 py-3 font-mono text-[11px] text-slate-600 max-w-md truncate">
+                      {JSON.stringify(setting.value)}
+                    </td>
+                    <td className="px-4 py-3 text-right text-[10px] text-slate-400">{timeAgo(setting.updatedAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+    </div>
     </div>
   );
 }

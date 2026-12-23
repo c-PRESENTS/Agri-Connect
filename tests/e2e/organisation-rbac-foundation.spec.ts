@@ -6,6 +6,7 @@ import {
   getTestAccount,
   hasTestAccount,
 } from "./helpers/authenticated-api";
+import { resolvePlatformOwnerEmail } from "../../backend/organisations/repository";
 
 const EXPECTED_PERMISSION_CODES = [
   "dashboard.view",
@@ -107,12 +108,22 @@ async function expectCheckViolation(
 }
 
 test.describe("organisation RBAC foundation", () => {
+  test("requires exactly one configured platform owner", () => {
+    expect(resolvePlatformOwnerEmail("")).toBeNull();
+    expect(resolvePlatformOwnerEmail("owner@example.com,second@example.com")).toBeNull();
+    expect(resolvePlatformOwnerEmail(" owner@example.com ")).toBe("owner@example.com");
+    expect(resolvePlatformOwnerEmail("OWNER@example.com,owner@example.com")).toBe("owner@example.com");
+  });
+
   test("requires an authenticated session for every foundation endpoint", async ({ request }) => {
     const responses = await Promise.all([
       request.get("/api/admin/access"),
       request.get("/api/admin/organisations/current"),
       request.get("/api/admin/roles"),
       request.get("/api/admin/permissions"),
+      request.get("/api/admin/organisation-members"),
+      request.post("/api/admin/organisation-members/invitations", { data: {} }),
+      request.patch("/api/admin/organisation-members/not-a-membership", { data: {} }),
     ]);
 
     for (const response of responses) expect(response.status()).toBe(401);
@@ -195,6 +206,41 @@ test.describe("organisation RBAC foundation", () => {
   test("redirects an unauthenticated operator visitor to login", async ({ page }) => {
     await page.goto("/operator");
     await expect(page).toHaveURL(/\/login\?returnTo=%2Foperator/);
+  });
+
+  test("header Login opens account choices without leaving the current page", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("button-login-nav").click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId("dialog-login-options")).toBeVisible();
+    await expect(page.getByTestId("login-option-buyer")).toBeVisible();
+    await expect(page.getByTestId("login-option-seller")).toBeVisible();
+    await expect(page.getByTestId("login-option-organization")).toBeVisible();
+    await expect(page.getByTestId("login-option-student")).toBeVisible();
+    await expect(page.getByTestId("login-option-organization")).toHaveAttribute(
+      "href",
+      "/api/auth/replit/login?returnTo=%2Fregional-organisation&role=buyer",
+    );
+  });
+
+  test("unified Replit login preserves legacy and organisation return destinations", async ({ page }) => {
+    await page.goto("/login?next=%2Fcheckout");
+    await expect(page.getByTestId("login-options")).toBeVisible();
+    await expect(page.getByTestId("login-option-buyer")).toHaveAttribute("href", /returnTo=%2Fcheckout/);
+
+    await page.goto("/admin/sign-in?returnTo=%2Fadmin%2Foverview");
+    await expect(page).toHaveURL(/\/login\?returnTo=%2Fadmin%2Foverview/);
+    await expect(page.getByTestId("login-btn")).toHaveAttribute("href", /returnTo=%2Fadmin%2Foverview/);
+    await expect(page.getByTestId("login-options")).toHaveCount(0);
+
+    await page.goto("/login?loginContext=organization");
+    await expect(page.getByRole("heading", { name: "Organization account sign-in" })).toBeVisible();
+    await expect(page.getByTestId("login-btn")).toHaveAttribute(
+      "href",
+      "/api/auth/replit/login?returnTo=%2Fregional-organisation&role=buyer",
+    );
+    await page.goto("/login?loginContext=organization&returnTo=%2Fadmin%2Fcontrol-centre");
+    await expect(page.getByRole("heading", { name: "Platform owner sign-in" })).toBeVisible();
   });
 
   test("renders forbidden, loading, and authorised operator states", async ({ page }) => {

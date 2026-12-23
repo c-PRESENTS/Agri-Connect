@@ -1,4 +1,6 @@
 import type { QuoteShipmentInput, ShipQuote, ShipServiceType, ShipAddress } from "@shared/schema";
+import { getAdapter } from "./adapters";
+import { getShippingProviderFailures } from "./adapters/health";
 
 /**
  * Coverage type for a partner.
@@ -33,40 +35,7 @@ export const BUYER_COLLECTION_PARTNER_ID = "buyer-collection";
 export const FARMER_DELIVERY_PARTNER_ID = "farmer-delivery";
 
 export function buildCheckoutFulfillmentQuotes(baseQuotes: readonly ShipQuote[]): ShipQuote[] {
-  const deliveryEstimate = baseQuotes[0];
-  const expiresAt = deliveryEstimate?.expiresAt ?? new Date(Date.now() + 15 * 60_000).toISOString();
-  return [
-    {
-      id: BUYER_COLLECTION_PARTNER_ID,
-      partnerId: BUYER_COLLECTION_PARTNER_ID,
-      partnerName: "Collect directly from farmer",
-      service: "scheduled",
-      price: 0,
-      currency: deliveryEstimate?.currency ?? "GBP",
-      etaHours: 0,
-      etaWindow: "Arrange collection with the farmer",
-      coldChain: false,
-      co2Kg: 0,
-      rating: 5,
-      notes: "The buyer collects the order directly from the farmer.",
-      expiresAt,
-    },
-    {
-      id: FARMER_DELIVERY_PARTNER_ID,
-      partnerId: FARMER_DELIVERY_PARTNER_ID,
-      partnerName: "Farmer delivers to buyer",
-      service: "standard",
-      price: deliveryEstimate?.price ?? 0,
-      currency: deliveryEstimate?.currency ?? "GBP",
-      etaHours: deliveryEstimate?.etaHours ?? 48,
-      etaWindow: deliveryEstimate?.etaWindow ?? "Arrange delivery with the farmer",
-      coldChain: deliveryEstimate?.coldChain ?? false,
-      co2Kg: deliveryEstimate?.co2Kg ?? 0,
-      rating: 5,
-      notes: "The farmer delivers the order to the buyer's address.",
-      expiresAt,
-    },
-  ];
+  return [...baseQuotes];
 }
 
 export function resolveCheckoutFulfillmentQuote(
@@ -137,7 +106,7 @@ export const RATE_CARDS: RateCard[] = [
     co2PerKgPerKm: 0.00018,
     coldChainCapable: false,
     notes: "Next-day · 1-hour delivery window",
-    coverage: "europe",
+    coverage: "uk_only",
   },
   {
     partnerId: "ups",
@@ -172,7 +141,7 @@ export const RATE_CARDS: RateCard[] = [
     co2PerKgPerKm: 0.00022,
     coldChainCapable: true,
     notes: "Refrigerated 2–8°C · partner cold-fleet aggregator",
-    coverage: "europe",
+    coverage: "uk_only",
   },
   {
     partnerId: "fedex",
@@ -357,6 +326,18 @@ function partnerCoversRoute(card: RateCard, pickupCC: string, dropCC: string): b
   }
 }
 
+export function hasActiveProviderCoverage(card: RateCard, pickupCountry: string, dropCountry: string, needsCold: boolean): boolean {
+  const adapter = getAdapter(card.partnerId);
+  const coverage = adapter.capabilities;
+  return adapter.isLive()
+    && Boolean(coverage)
+    && coverage!.originCountries.includes(pickupCountry)
+    && coverage!.destinationCountries.includes(dropCountry)
+    && coverage!.services.includes(card.service)
+    && coverage!.currencies.includes("GBP")
+    && (!needsCold || coverage!.coldChain);
+}
+
 export function calculateQuotes(input: QuoteShipmentInput): { distanceKm: number; weightKg: number; quotes: ShipQuote[] } {
   // Always derive coords from postcode/country server-side (ignore any client lat/lng)
   const pickupLL = geocodePostcode({ postcode: input.pickup.postcode, country: input.pickup.country });
@@ -376,6 +357,7 @@ export function calculateQuotes(input: QuoteShipmentInput): { distanceKm: number
 
   const quotes: ShipQuote[] = RATE_CARDS
     .filter((r) => partnerCoversRoute(r, pickupCC, dropCC))
+    .filter((r) => hasActiveProviderCoverage(r, pickupCC, dropCC, needsCold))
     .filter((r) => (needsCold ? r.coldChainCapable : true))
     .filter((r) => (requestedService ? r.service === requestedService : true))
     .map((r) => {
@@ -402,6 +384,8 @@ export function calculateQuotes(input: QuoteShipmentInput): { distanceKm: number
         co2Kg,
         rating: r.rating,
         notes: r.notes,
+        routeType: isInternational ? "cross_border" as const : "domestic" as const,
+        rateType: "indicative" as const,
         expiresAt,
       };
     })
@@ -413,6 +397,29 @@ export function calculateQuotes(input: QuoteShipmentInput): { distanceKm: number
 export function rateCardById(partnerId: string): RateCard | undefined {
   return RATE_CARDS.find((r) => r.partnerId === partnerId);
 }
+
+export function getShippingProviderCoverage() {
+  return RATE_CARDS.map((card) => {
+    const adapter = getAdapter(card.partnerId);
+    const capabilities = adapter.capabilities;
+    return {
+      provider: card.partnerId,
+      name: card.partnerName,
+      status: adapter.isLive() && capabilities ? "active" : "unavailable",
+      originCountries: capabilities?.originCountries ?? [],
+      destinationCountries: capabilities?.destinationCountries ?? [],
+      services: capabilities?.services ?? [],
+      currencies: capabilities?.currencies ?? [],
+      coldChain: capabilities?.coldChain ?? false,
+      rateType: "indicative" as const,
+      unavailableReason: adapter.isLive() && capabilities
+        ? undefined
+        : "No live provider credentials and verified route capability are available.",
+    };
+  });
+}
+
+export { getShippingProviderFailures };
 
 const UK_REGIONAL_PICKUP = { lat: 52.3555, lng: -1.1743, country: "GB" } as const;
 const PLACEHOLDER_LOCATIONS = new Set(["", "global", "unknown", "location not specified"]);
@@ -471,6 +478,7 @@ export function calculateQuotesFromCoords(input: {
   const expiresAt = new Date(now + 15 * 60_000).toISOString();
   const quotes: ShipQuote[] = RATE_CARDS
     .filter((r) => partnerCoversRoute(r, pickupCC, dropCC))
+    .filter((r) => hasActiveProviderCoverage(r, pickupCC, dropCC, needsCold))
     .filter((r) => (needsCold ? r.coldChainCapable : true))
     .filter((r) => (requestedService ? r.service === requestedService : true))
     .map((r) => {
@@ -491,7 +499,10 @@ export function calculateQuotesFromCoords(input: {
         service: r.service,
         price, currency: "GBP", etaHours, etaWindow,
         coldChain: r.coldChainCapable, co2Kg, rating: r.rating,
-        notes: r.notes, expiresAt,
+        notes: r.notes,
+        routeType: isInternational ? "cross_border" as const : "domestic" as const,
+        rateType: "indicative" as const,
+        expiresAt,
       };
     })
     .sort((a, b) => a.price - b.price);

@@ -6,6 +6,7 @@ type GeminiOptions = {
   temperature?: number;
   maxOutputTokens?: number;
   responseMimeType?: "text/plain" | "application/json";
+  imageDataUrl?: string;
 };
 
 function getGeminiApiKey(): string | undefined {
@@ -18,7 +19,7 @@ function getGeminiApiKey(): string | undefined {
 }
 
 function getGeminiModelName(): string {
-  return process.env.GEMINI_MODEL || "gemini-1.5-flash";
+  return process.env.GEMINI_MODEL || "gemini-4-hydrogen";
 }
 
 export function isGeminiAvailable(): boolean {
@@ -37,6 +38,7 @@ export async function generateGeminiContent({
   temperature = 0.3,
   maxOutputTokens = 300,
   responseMimeType = "text/plain",
+  imageDataUrl,
 }: GeminiOptions): Promise<string> {
   const apiKey = getGeminiApiKey();
   if (!apiKey) throw new Error("Gemini API key is not configured");
@@ -45,11 +47,16 @@ export async function generateGeminiContent({
   const response = await fetch(`${GEMINI_ENDPOINT}/models/${model}:generateContent?key=${apiKey}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(20_000),
     body: JSON.stringify({
       ...(systemInstruction
         ? { systemInstruction: { parts: [{ text: systemInstruction }] } }
         : {}),
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      contents: [{ role: "user", parts: [
+        { text: prompt },
+        ...(imageDataUrl ? [{ inlineData: { mimeType: imageDataUrl.slice(5, imageDataUrl.indexOf(";")),
+          data: imageDataUrl.slice(imageDataUrl.indexOf(",") + 1) } }] : []),
+      ] }],
       generationConfig: {
         temperature,
         maxOutputTokens,
@@ -59,8 +66,7 @@ export async function generateGeminiContent({
   });
 
   if (!response.ok) {
-    const message = await response.text().catch(() => response.statusText);
-    throw new Error(`Gemini request failed: ${response.status} ${message}`);
+    throw new Error(`Gemini request failed: ${response.status}`);
   }
 
   const payload = await response.json();

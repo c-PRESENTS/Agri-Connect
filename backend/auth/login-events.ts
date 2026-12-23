@@ -13,7 +13,7 @@ export async function recordAccountLoginEvent(input: {
   userId?: string | null;
   email?: string | null;
   outcome: "success" | "failed" | "denied";
-  method: "password" | "google" | "otp" | "student_email" | "mfa_totp" | "mfa_recovery";
+  method: "password" | "google" | "otp" | "student_email" | "mfa_totp" | "mfa_recovery" | "replit";
   failureCode?: string | null;
 }): Promise<void> {
   try {

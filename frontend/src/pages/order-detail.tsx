@@ -508,10 +508,11 @@ export default function OrderDetailPage() {
                     <div className="flex-1 min-w-0">
                       <p className="font-semibold truncate">{item.productName}</p>
                       <p className="text-xs text-muted-foreground">{item.farmerName}</p>
-                      <p className="text-xs text-muted-foreground">Qty: {item.quantity} · {format(item.price, { includeCode: true })} each</p>
+                      <p className="text-xs text-muted-foreground">Qty: {item.quantity} · {format(item.price, { sourceCurrency: order.currency ?? "GBP", includeCode: true, conversionMode: "source" })} each</p>
                     </div>
                     <div className="text-right flex-shrink-0">
-                      <p className="font-bold">{format(item.price * item.quantity, { includeCode: true })}</p>
+                      <p className="font-bold">{format(item.price * item.quantity, { sourceCurrency: order.currency ?? "GBP", includeCode: true, conversionMode: "source" })}</p>
+                      {item.originalCurrency && item.originalCurrency !== order.currency && <p className="text-xs text-muted-foreground">Listed: {format((item.originalPrice ?? item.price) * item.quantity, { sourceCurrency: item.originalCurrency, includeCode: true, conversionMode: "source" })}</p>}
                       <OrderAgainButton
                         orderId={order.id}
                         productIds={[item.productId]}
@@ -597,21 +598,21 @@ export default function OrderDetailPage() {
             <Separator className="my-4" />
             <div className="space-y-2 text-sm">
               <div className="flex justify-between text-muted-foreground">
-                <span>{t("cart.subtotal")}</span><span>{format(order.subtotal ?? order.total, { includeCode: true })}</span>
+                <span>{t("cart.subtotal")}</span><span>{format(order.subtotal ?? order.total, { sourceCurrency: order.currency ?? "GBP", includeCode: true, conversionMode: "source" })}</span>
               </div>
               <div className="flex justify-between text-muted-foreground">
                 <span>{t("cart.delivery")}</span>
-                <span>{deliveryCharge === 0 ? <span className="text-green-600 font-medium">{t("cart.free_delivery")}</span> : format(deliveryCharge, { includeCode: true })}</span>
+                <span>{deliveryCharge === 0 ? <span className="text-green-600 font-medium">{t("cart.free_delivery")}</span> : format(deliveryCharge, { sourceCurrency: order.currency ?? "GBP", includeCode: true, conversionMode: "source" })}</span>
               </div>
               {order.tax !== undefined && (
                 <div className="flex justify-between text-muted-foreground">
                   <span>Taxes</span>
-                  <span>{order.tax > 0 ? format(order.tax, { includeCode: true }) : "Included where applicable"}</span>
+                  <span>{order.tax > 0 ? format(order.tax, { sourceCurrency: order.currency ?? "GBP", includeCode: true, conversionMode: "source" }) : order.taxSnapshot?.basis ?? "No tax snapshot recorded"}</span>
                 </div>
               )}
               <Separator />
               <div className="flex justify-between font-bold text-base">
-                <span>{t("cart.total")}</span><span>{format(order.total, { includeCode: true })}</span>
+                <span>{t("cart.total")}</span><span>{format(order.total, { sourceCurrency: order.currency ?? "GBP", includeCode: true, conversionMode: "source" })}</span>
               </div>
             </div>
           </CardContent>

@@ -1545,15 +1545,16 @@ export class MemStorage implements IStorage {
     const product: Product = {
       id,
       ...insertProduct,
+      currency: insertProduct.currency ?? "GBP",
       farmerId,
       farmerName: farmerDisplayName,
       farmerAvatar: farmer.avatar || farmer.profileImageUrl || "",
       farmerRating: farmer.rating ?? 0,
       farmerIsOnline: farmer.isOnline === true,
       farmerIsVerified: farmer.isVerified === true,
-      farmerLocation: farmer.location || "",
-      farmerLatitude: farmer.latitude ?? 0,
-      farmerLongitude: farmer.longitude ?? 0,
+      farmerLocation: "",
+      farmerLatitude: 0,
+      farmerLongitude: 0,
       isOrganic: insertProduct.isOrganic || false,
       isFeatured: false,
       rating: 0,
@@ -1619,9 +1620,6 @@ export class MemStorage implements IStorage {
     
     if (!product) {
       throw new Error("Product not found");
-    }
-    if ((product.currency ?? "GBP") !== "GBP") {
-      throw new Error("The volunteer payment MVP currently supports GBP products only");
     }
     if (product.stock <= 0) {
       throw new Error(`${product.name} is out of stock`);
@@ -2486,7 +2484,9 @@ class PersistentCommerceStorage extends MemStorage {
 
   private async ensureCatalog(): Promise<void> {
     if (!this.seedPromise) {
-      this.seedPromise = super.getProducts().then((products) => commerceRepository.seedProducts(products));
+      this.seedPromise = super.getProducts().then(async (products) => {
+        await commerceRepository.seedProducts(products);
+      });
     }
     await this.seedPromise;
   }
@@ -2576,6 +2576,7 @@ class PersistentCommerceStorage extends MemStorage {
     const product: Product = {
       id: randomUUID(),
       ...insertProduct,
+      currency: insertProduct.currency ?? "GBP",
       farmerId,
       farmerName:
         farmer.name ||
@@ -2589,9 +2590,9 @@ class PersistentCommerceStorage extends MemStorage {
       farmerRating: farmer.rating ?? 0,
       farmerIsOnline: farmer.isOnline === true,
       farmerIsVerified: farmer.isVerified === true,
-      farmerLocation: farmer.location || "",
-      farmerLatitude: farmer.latitude ?? 0,
-      farmerLongitude: farmer.longitude ?? 0,
+      farmerLocation: "",
+      farmerLatitude: 0,
+      farmerLongitude: 0,
       isOrganic: insertProduct.isOrganic ?? false,
       isFeatured: false,
       rating: 0,
@@ -2639,9 +2640,6 @@ class PersistentCommerceStorage extends MemStorage {
     const product = await this.getProduct(productId);
     if (!product) throw new Error("Product not found");
     if ((product.publicationStatus ?? "published") !== "published") throw new Error("Product is not currently published");
-    if ((product.currency ?? "GBP") !== "GBP") {
-      throw new Error("The volunteer payment MVP currently supports GBP products only");
-    }
     const existing = (await this.getCart(userId)).find((item) => item.productId === productId);
     if ((existing?.quantity ?? 0) + quantity > product.stock) {
       throw new Error(`Only ${product.stock} ${product.unit} available for ${product.name}`);

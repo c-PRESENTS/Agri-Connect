@@ -4,7 +4,13 @@ type SecurityMessage = { kind: "invitation" | "email_verification" | "password_r
 const testOutbox = new Map<string, SecurityMessage>();
 
 export async function sendSecurityLink(kind: SecurityMessage["kind"], email: string, token: string): Promise<"email" | "preview"> {
-  const base = (process.env.PUBLIC_APP_URL || "http://localhost:5000").replace(/\/$/, "");
+  const configuredDomain = process.env.REPLIT_DOMAINS?.split(",")[0]?.trim();
+  const configuredOrigin = process.env.PUBLIC_APP_URL?.trim() ||
+    (configuredDomain ? `https://${configuredDomain}` : undefined);
+  if (process.env.NODE_ENV === "production" && !configuredOrigin) {
+    throw new Error("PUBLIC_APP_URL or REPLIT_DOMAINS must be configured to send security links");
+  }
+  const base = (configuredOrigin || "http://localhost:5000").replace(/\/$/, "");
   const paths = {
     invitation: "/accept-invitation",
     email_verification: "/verify-email",

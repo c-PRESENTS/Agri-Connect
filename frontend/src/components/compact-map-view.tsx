@@ -17,7 +17,6 @@ export function CompactMapView({ products, onFarmerClick }: CompactMapViewProps)
         onFarmerClick={onFarmerClick}
         height="100%"
         initialZoom={6}
-        center={[52.3, -1.0]}
         showControls={true}
         tileStyle="satellite"
         showLayerSwitcher={true}

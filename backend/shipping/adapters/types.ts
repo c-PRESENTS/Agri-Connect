@@ -19,4 +19,12 @@ export interface CarrierAdapter {
   bookShipment(shipment: Shipment): Promise<CarrierBookingResult>;
   /** True when env credentials are available — reflects "live" mode in admin UIs. */
   isLive(): boolean;
+  /** Countries/services/currencies must be explicitly confirmed by the adapter. */
+  capabilities?: {
+    originCountries: string[];
+    destinationCountries: string[];
+    services: string[];
+    currencies: string[];
+    coldChain: boolean;
+  };
 }

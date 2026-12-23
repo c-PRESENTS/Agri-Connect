@@ -157,6 +157,7 @@ export interface AdminVerificationDetailResponse {
     expiresAt: string | null;
     updatedAt: string;
   };
+  providerAvailability: Array<{ provider: string; status: "available" | "unavailable"; reason: string }>;
   seller: {
     displayName: string;
     email: string | null;
@@ -194,7 +195,16 @@ export interface AdminVerificationDetailResponse {
     reviewedAt: string | null;
     viewUrl: string | null;
   }>;
-  requirements: Array<{ code: string; label: string; description: string; kind: string; required: boolean; complete: boolean }>;
+  requirements: Array<{
+    code: string;
+    label: string;
+    description: string;
+    kind: string;
+    required: boolean;
+    complete: boolean;
+    acceptedDocumentTypes?: string[];
+    condition?: string;
+  }>;
   events: Array<{ id: string; eventType: string; actorName: string; createdAt: string }>;
   generatedAt: string;
 }

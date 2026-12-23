@@ -41,8 +41,7 @@ export async function sendSms(phone: string, message: string): Promise<SmsResult
   const config = getVonageSmsConfig();
 
   if (!config) {
-    console.log(`[sms:simulated] to=${phone} :: ${message}`);
-    return { success: true };
+    return { success: false, error: "SMS delivery is not configured" };
   }
 
   const to = toVonageMsisdn(phone);
@@ -63,6 +62,7 @@ export async function sendSms(phone: string, message: string): Promise<SmsResult
         to,
         text: message,
       }),
+      signal: AbortSignal.timeout(8000),
     });
 
     const payload = await res.json().catch(() => null) as

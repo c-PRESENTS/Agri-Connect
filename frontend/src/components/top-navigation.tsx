@@ -3,7 +3,6 @@ import { useLocation } from "wouter";
 import { 
   User, 
   Menu,
-  Leaf,
   ChevronDown,
   MapPin,
   ShoppingBag,
@@ -25,6 +24,8 @@ import {
   Sun,
   Moon,
   Check,
+  LogIn,
+  Building2,
 } from "lucide-react";
 import { SearchAutocomplete } from "./search-autocomplete";
 import { SidebarContext } from "@/components/ui/sidebar";
@@ -43,10 +44,14 @@ import {
 import { Button } from "@/components/ui/button";
 import { useLiveLocation } from "@/contexts/live-location-context";
 import { useAdminAccess } from "@/hooks/use-admin-access";
+import { useActiveOrganisation } from "@/hooks/use-active-organisation";
 import { useTheme } from "@/lib/theme-provider";
 import { useCurrency } from "@/contexts/currency-context";
 import { regions } from "@/lib/categories";
+import { getRegionMapCenter } from "@/lib/region-detection";
 import { loadLanguageResources } from "@/i18n/index";
+import { AgriConnectLogo } from "@/components/agri-connect-logo";
+import { LoginOptionsDialog } from "@/components/auth/login-options";
 
 interface TopNavigationProps {
   cartItemCount?: number;
@@ -107,37 +112,20 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
   const [location, setLocation] = useLocation();
   const sidebarContext = useContext(SidebarContext);
   const [isListening, setIsListening] = useState(false);
+  const [loginOptionsOpen, setLoginOptionsOpen] = useState(false);
 
   const { theme, setTheme } = useTheme();
   const isDark = theme === "dark" || (theme === "system" && typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches);
 
   const { region: currentRegion, setRegion } = useCurrency();
   const { user, isAuthenticated, logout, switchAccountMode } = useAuth();
-  const adminAccess = useAdminAccess();
+  const adminAccess = useAdminAccess(isAuthenticated);
+  const organisationAccess = useActiveOrganisation(isAuthenticated);
 
-  const isSuperAdmin = Boolean(
-    isAuthenticated && (
-      user?.role === "super_admin" ||
-      user?.role === "admin" ||
-      adminAccess.data?.role?.isSuperAdmin === true
-    )
-  );
-
-  const isOrgEmail = Boolean(
-    isAuthenticated && user?.email && (
-      user.email.endsWith("@agriconnect.org") ||
-      user.email.endsWith("@agriconnect.com") ||
-      user.email.endsWith(".org") ||
-      user.email.endsWith(".gov") ||
-      user.email.endsWith(".edu") ||
-      user.email.includes("@org.") ||
-      user.email.includes("@organisation.") ||
-      user.email.includes("@organization.") ||
-      Boolean(adminAccess.data?.organisation)
-    )
-  );
-
-  const canAccessOrgPortal = isSuperAdmin || isOrgEmail || Boolean(adminAccess.data?.hasAccess);
+  // The organisation repository is authoritative. Email domains and ordinary
+  // marketplace roles must never make the protected portal appear available.
+  const canAccessOrgPortal = Boolean(isAuthenticated && (adminAccess.data?.hasAccess || organisationAccess.organisations.length > 0));
+  const organisationPortalPath = adminAccess.data?.hasAccess ? "/admin/control-centre" : "/organisation/control-centre";
 
   const userDisplayName = user
     ? user.name?.trim() ||
@@ -151,7 +139,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
   const { toast } = useToast();
   const cartCount = cartItemCount ?? itemCount;
   const { t, i18n } = useTranslation();
-  const { location: liveLocation, refresh: refreshLiveLocation } = useLiveLocation();
+  const { location: liveLocation, setManualLocation } = useLiveLocation();
 
   const baseLang = i18n.language ? i18n.language.split("-")[0] : "en";
 
@@ -161,6 +149,17 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
     localStorage.setItem("agriconnect-lang", code);
   };
 
+  const selectCountry = (selectedRegion: (typeof regions)[number]) => {
+    setRegion(selectedRegion);
+    const [latitude, longitude] = getRegionMapCenter(selectedRegion);
+    setManualLocation({
+      latitude,
+      longitude,
+      label: selectedRegion.name,
+      countryCode: selectedRegion.code,
+    });
+  };
+
   const toggleSidebar = () => {
     window.dispatchEvent(new Event("agri-nav-toggle"));
     sidebarContext?.toggleSidebar?.();
@@ -168,6 +167,10 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
 
   const isSellerPath = location.startsWith("/dashboard") || location.startsWith("/seller") || location.startsWith("/fulfillment");
   const isSellerMode = (isAuthenticated && user?.role === "farmer") || isSellerPath;
+  const currentLoginReturnTo =
+    typeof window === "undefined"
+      ? "/"
+      : `${window.location.pathname}${window.location.search}${window.location.hash}`;
 
   const handleToggleAccountMode = async () => {
     if (isSellerMode) {
@@ -248,7 +251,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
     }
   };
 
-  const displayLocation = liveLocation?.label || "Coimbatore, Tamil Nadu";
+  const displayLocation = liveLocation?.label || user?.location || currentRegion.name;
 
   return (
     <header className="sticky top-0 z-50 w-full bg-white dark:bg-card border-b border-slate-200/80 dark:border-border/60 transition-colors shadow-2xs">
@@ -263,9 +266,9 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
             title="Return to AgriConnect Homepage"
             data-testid="link-brand-home"
           >
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 shadow-xs shadow-emerald-700/20 text-white shrink-0 group-hover:bg-emerald-700 transition-colors">
-              <Leaf className="h-5 w-5" />
-            </div>
+            <AgriConnectLogo
+              className="h-9 w-9 rounded-xl bg-emerald-600 shadow-xs shadow-emerald-700/20 shrink-0 group-hover:bg-emerald-700 transition-colors"
+            />
             <div className="hidden sm:flex flex-col leading-none">
               <span className="font-black text-base xl:text-lg tracking-tight text-slate-900 dark:text-slate-100">
                 AgriConnect
@@ -298,7 +301,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
                 <item.icon className={`h-3.5 w-3.5 shrink-0 stroke-[2.2] ${
                   isActive ? "text-emerald-700 dark:text-emerald-300" : "text-slate-700 dark:text-slate-300"
                 }`} />
-                <span>{item.label}</span>
+                <span className="hidden 2xl:inline">{item.label}</span>
               </button>
             );
           })}
@@ -315,7 +318,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
 
         {/* ── 4. LOCATION SELECTOR ("Deliver to...") ── */}
         <div
-          onClick={refreshLiveLocation}
+          onClick={() => setLocation("/map")}
           className="hidden xl:flex items-center gap-1.5 px-2 py-1 rounded-xl border border-transparent hover:border-slate-200 dark:hover:border-border/60 hover:bg-slate-50 dark:hover:bg-muted/40 cursor-pointer transition-all select-none shrink-0"
           title="Change delivery location"
         >
@@ -332,7 +335,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
         </div>
 
         {/* ── 5. QUICK TOOLS & PREFERENCES ── */}
-        <div className="flex items-center gap-1 xl:gap-1.5 shrink-0 ml-auto">
+        <div className="hidden 2xl:flex items-center gap-1 xl:gap-1.5 shrink-0 ml-auto">
           
           {/* ① AI Assistant (Sparkling diamond squircle) */}
           <button
@@ -426,7 +429,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
               {regions.map((reg) => (
                 <DropdownMenuItem
                   key={reg.code}
-                  onClick={() => setRegion(reg)}
+                  onClick={() => selectCountry(reg)}
                   className={`flex items-center justify-between cursor-pointer py-2 rounded-xl text-xs sm:text-sm ${
                     currentRegion.code === reg.code ? "bg-emerald-50 text-emerald-900 font-black" : "font-bold text-slate-700 dark:text-slate-300"
                   }`}
@@ -450,7 +453,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
         <div className="flex items-center gap-1 xl:gap-1.5 shrink-0">
           
           {/* Notification Bell with Badge 5 */}
-          <Button
+          {isAuthenticated && <Button
             variant="ghost"
             size="icon"
             onClick={() => setLocation("/orders")}
@@ -462,10 +465,10 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
             <span className="absolute -top-1 -right-1 bg-red-600 text-white text-[10px] font-black h-4 min-w-[16px] px-1 rounded-full flex items-center justify-center shadow-xs ring-1.5 ring-white dark:ring-card leading-none">
               5
             </span>
-          </Button>
+          </Button>}
 
           {/* Chat Message Bubble */}
-          <Button
+          {isAuthenticated && <Button
             variant="ghost"
             size="icon"
             onClick={() => setLocation("/support")}
@@ -474,10 +477,10 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
             data-testid="button-messages"
           >
             <MessageSquare className="h-4.5 w-4.5" />
-          </Button>
+          </Button>}
 
           {/* Switch to Seller / Buyer Account Button */}
-          <Button
+          {isAuthenticated && <Button
             variant="outline"
             size="sm"
             onClick={handleToggleAccountMode}
@@ -487,7 +490,7 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
           >
             <RefreshCw className={`h-3.5 w-3.5 ${switchAccountMode.isPending ? "animate-spin" : ""}`} />
             <span>{isSellerMode ? "Switch to Buyer" : "Switch to Seller"}</span>
-          </Button>
+          </Button>}
 
           {/* Cart with count badge */}
           <button
@@ -511,22 +514,34 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
             </div>
           </button>
 
-          {/* Organisation Portal Green Leaf Button (Super Admin / Org Email) - Placed after Cart with clean margin */}
-          {canAccessOrgPortal && (
-            <button
-              type="button"
-              onClick={() => setLocation("/admin/control-centre")}
-              className="h-9 w-9 rounded-xl bg-gradient-to-br from-lime-400 via-emerald-500 to-green-600 hover:from-lime-500 hover:to-green-700 text-white flex items-center justify-center shadow-xs hover:shadow-md transition-all cursor-pointer hover:scale-105 active:scale-95 shrink-0 border border-emerald-500/50 mr-2"
-              title="Organisation Portal & Control Centre"
-              aria-label="Organisation Portal"
-              data-testid="button-org-portal-leaf"
+          {!isAuthenticated ? (
+            <div className="flex items-center gap-1.5 shrink-0 mr-1">
+              <Button
+                size="sm"
+                onClick={() => setLoginOptionsOpen(true)}
+                aria-haspopup="dialog"
+                className="h-10 rounded-xl bg-amber-400 px-3 font-black tracking-wide text-slate-950 shadow-sm hover:bg-amber-300"
+                data-testid="button-login-nav"
+              >
+                <LogIn className="mr-1.5 h-4 w-4" />
+                LOGIN
+              </Button>
+            </div>
+          ) : canAccessOrgPortal ? (
+            <Button
+              size="sm"
+              onClick={() => setLocation(organisationPortalPath)}
+              className="h-10 w-10 rounded-xl bg-gradient-to-r from-lime-400 to-emerald-600 p-0 text-emerald-950 shadow-sm hover:from-lime-300 hover:to-emerald-500"
+              title="Open Organisation Portal & Control Centre"
+              aria-label="Open Organisation Portal & Control Centre"
+              data-testid="button-org-portal"
             >
-              <Leaf className="h-4.5 w-4.5 text-white stroke-[2.4] drop-shadow-xs" />
-            </button>
-          )}
+              <Building2 className="h-4 w-4" />
+            </Button>
+          ) : null}
 
           {/* User Profile */}
-          <DropdownMenu>
+          {isAuthenticated && <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
@@ -581,9 +596,14 @@ export function TopNavigation({ cartItemCount, searchValue, onSearch, onHome }: 
                 {t("nav.signout", "Sign Out")}
               </DropdownMenuItem>
             </DropdownMenuContent>
-          </DropdownMenu>
+          </DropdownMenu>}
         </div>
       </div>
+      <LoginOptionsDialog
+        open={loginOptionsOpen}
+        onOpenChange={setLoginOptionsOpen}
+        returnTo={currentLoginReturnTo}
+      />
     </header>
   );
 }

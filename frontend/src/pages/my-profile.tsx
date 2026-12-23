@@ -11,6 +11,7 @@ import {
   CircleUserRound,
   Heart,
   Loader2,
+  Leaf,
   MapPin,
   Package,
   PackageCheck,
@@ -47,6 +48,18 @@ type SellerDashboardData = {
     activeOrderCount: number;
     salesTotal: number;
   };
+};
+
+type DietaryPlanOption = {
+  id: string;
+  title: string;
+  totalCalories: number;
+  mealCount: number;
+  href: string;
+};
+
+type DietaryPlanOptionsData = {
+  plans: DietaryPlanOption[];
 };
 
 type SummaryMetric = {
@@ -449,6 +462,13 @@ function FarmerProfile() {
   const { data, isLoading, isError, refetch } = useQuery<SellerDashboardData>({
     queryKey: ["/api/dashboard/seller"],
   });
+  const {
+    data: dietaryPlanOptions,
+    isLoading: dietaryPlansLoading,
+    isError: dietaryPlansError,
+  } = useQuery<DietaryPlanOptionsData>({
+    queryKey: ["/api/dietary/plan-options"],
+  });
   const products = data?.products ?? [];
   const averageRating = products.length
     ? products.reduce((sum, product) => sum + (product.rating || 0), 0) / products.length
@@ -513,6 +533,49 @@ function FarmerProfile() {
       {/* Metrics Row */}
       <section className="grid gap-2.5 grid-cols-2 lg:grid-cols-4">
         {metrics.map((metric) => <SummaryCard key={metric.label} metric={metric} />)}
+      </section>
+
+      <section className="rounded-2xl border border-emerald-200/80 bg-[#f0f7ef] p-3.5 shadow-2xs dark:border-emerald-900/40 dark:bg-emerald-950/20 sm:p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-black text-emerald-950 dark:text-emerald-100">
+              <Leaf className="h-4 w-4 text-emerald-700" />
+              Dietary plans
+            </h2>
+            <p className="mt-0.5 text-[11px] text-emerald-900/65 dark:text-emerald-200/70">
+              Four concise plans you can publish, refine, and connect to your farm products.
+            </p>
+          </div>
+          <Badge className="border-emerald-200 bg-white text-[10px] font-black text-emerald-800 hover:bg-white">
+            Farmer plans
+          </Badge>
+        </div>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          {dietaryPlansLoading && Array.from({ length: 4 }).map((_, index) => (
+            <Skeleton key={index} className="h-[58px] rounded-xl bg-emerald-100/80" />
+          ))}
+          {dietaryPlansError && (
+            <div className="col-span-full rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">
+              Dietary plans could not be loaded. Refresh the page to try again.
+            </div>
+          )}
+          {dietaryPlanOptions?.plans.map((plan) => (
+            <button
+              key={plan.id}
+              type="button"
+              onClick={() => navigate(plan.href)}
+              className="group flex items-center justify-between rounded-xl border border-emerald-200/80 bg-white px-3 py-2.5 text-left shadow-2xs transition-all hover:-translate-y-0.5 hover:border-emerald-500 hover:shadow-sm dark:border-emerald-900/50 dark:bg-card"
+            >
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-black text-slate-900 dark:text-slate-100">{plan.title}</span>
+                <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
+                  {plan.mealCount} meals · {plan.totalCalories.toLocaleString()} kcal
+                </span>
+              </span>
+              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-emerald-700 transition-transform group-hover:translate-x-0.5" />
+            </button>
+          ))}
+        </div>
       </section>
 
       {/* Listed Products Section */}

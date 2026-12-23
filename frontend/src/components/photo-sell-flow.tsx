@@ -1,12 +1,10 @@
 import { useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Camera, Check, Edit3, Sparkles, Upload, X, ArrowLeft, Megaphone } from "lucide-react";
+import { Camera, Check, Sparkles, Upload, ArrowLeft, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Progress } from "@/components/ui/progress";
 import {
   Select,
   SelectContent,
@@ -17,6 +15,8 @@ import {
 import type { AIDetectionResult } from "@shared/schema";
 import { useCatalogCategories } from "@/hooks/use-catalog-categories";
 import { motion, AnimatePresence } from "framer-motion";
+import { apiRequest } from "@/lib/queryClient";
+import { useCurrency } from "@/contexts/currency-context";
 
 interface PhotoSellFlowProps {
   onComplete?: (data: AIDetectionResult & { image: string }) => void | Promise<void>;
@@ -27,84 +27,177 @@ interface PhotoSellFlowProps {
 
 type Step = "capture" | "analyzing" | "results" | "success";
 
-const mockDetect = (): AIDetectionResult => {
-  const products = [
-    { name: "Tomato", category: "daily-needs", subcategory: "vegetables", price: 40, unit: "kg" },
-    { name: "Potato", category: "daily-needs", subcategory: "vegetables", price: 25, unit: "kg" },
-    { name: "Onion", category: "daily-needs", subcategory: "vegetables", price: 30, unit: "kg" },
-    { name: "Carrot", category: "daily-needs", subcategory: "vegetables", price: 45, unit: "kg" },
-    { name: "Rice", category: "daily-needs", subcategory: "grains", price: 60, unit: "kg" },
-    { name: "Wheat", category: "daily-needs", subcategory: "grains", price: 35, unit: "kg" },
-  ];
-  
-  const product = products[Math.floor(Math.random() * products.length)];
-  const confidence = 85 + Math.floor(Math.random() * 15);
-  const quantity = 20 + Math.floor(Math.random() * 80);
-  const grades: ("A" | "B" | "C")[] = ["A", "B", "C"];
-  const grade = grades[Math.floor(Math.random() * grades.length)];
-  
-  return {
-    productName: product.name,
-    confidence,
-    suggestedCategory: product.category,
-    suggestedSubcategory: product.subcategory,
-    estimatedQuantity: `~${quantity}kg`,
-    qualityGrade: grade,
-    suggestedPrice: product.price,
-    unit: product.unit,
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+const MAX_ASSIST_DATA_URL_CHARS = 1_000_000;
+const acceptedImageTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+
+async function compressPhotoForAssist(file: File): Promise<string> {
+  if (!acceptedImageTypes.has(file.type)) {
+    throw new Error("Choose a JPEG, PNG, or WebP image.");
+  }
+  if (file.size <= 0 || file.size > MAX_UPLOAD_BYTES) {
+    throw new Error("This image is too large to process. Choose an image under 20 MB.");
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const element = new Image();
+      element.onload = () => resolve(element);
+      element.onerror = () => reject(new Error("This image could not be opened. Choose another photo."));
+      element.src = objectUrl;
+    });
+    if (!image.naturalWidth || !image.naturalHeight) {
+      throw new Error("This image has no readable dimensions. Choose another photo.");
+    }
+
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Image processing is unavailable in this browser.");
+
+    let longestSide = 1600;
+    let quality = 0.86;
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const scale = Math.min(1, longestSide / Math.max(image.naturalWidth, image.naturalHeight));
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL("image/jpeg", quality);
+      if (
+        dataUrl.length <= MAX_ASSIST_DATA_URL_CHARS &&
+        /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(dataUrl)
+      ) {
+        return dataUrl;
+      }
+      longestSide = Math.max(240, Math.round(longestSide * 0.78));
+      quality = Math.max(0.42, quality - 0.06);
+    }
+    throw new Error("This image could not be reduced below 1 MB. Choose a smaller photo.");
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+type ImageAssistResponse = {
+  available: true;
+  draftOnly: true;
+  suggestion: {
+    productName: string;
+    suggestedCategory: string;
+    suggestedSubcategory: string;
+    unit: string;
   };
 };
 
 export function PhotoSellFlow({ onComplete, onCancel, onManualListing, onViewListing }: PhotoSellFlowProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const { region, currency } = useCurrency();
   const [step, setStep] = useState<Step>("capture");
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
-  const [detection, setDetection] = useState<AIDetectionResult | null>(null);
   const [editedDetection, setEditedDetection] = useState<AIDetectionResult | null>(null);
-  const [analyzeProgress, setAnalyzeProgress] = useState(0);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [listingError, setListingError] = useState<string | null>(null);
   const [isCreatingListing, setIsCreatingListing] = useState(false);
+  const [qualityConfirmed, setQualityConfirmed] = useState(false);
+  const [reviewConfirmed, setReviewConfirmed] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { data: sellerTaxonomy = [] } = useCatalogCategories("seller");
   const selectedCategory = sellerTaxonomy.find((category) => category.id === editedDetection?.suggestedCategory);
+  const quantityValue = Number(editedDetection?.estimatedQuantity);
+  const canSubmit = Boolean(
+    editedDetection &&
+    editedDetection.productName.trim() &&
+    editedDetection.suggestedCategory &&
+    editedDetection.suggestedSubcategory &&
+    editedDetection.unit.trim() &&
+    Number.isFinite(editedDetection.suggestedPrice) &&
+    editedDetection.suggestedPrice > 0 &&
+    Number.isInteger(quantityValue) &&
+    quantityValue > 0 &&
+    qualityConfirmed &&
+    reviewConfirmed,
+  );
 
   const handleCapture = () => {
     fileInputRef.current?.click();
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        setCapturedImage(event.target?.result as string);
-        startAnalysis();
+  const startAnalysis = async (imageDataUrl: string) => {
+    setStep("analyzing");
+    setAnalysisError(null);
+    setListingError(null);
+    setQualityConfirmed(false);
+    setReviewConfirmed(false);
+
+    try {
+      const response = await apiRequest("POST", "/api/ai/image-assist", {
+        imageDataUrl,
+        locale: {
+          country: region.code,
+          currency,
+          language: i18n.language,
+        },
+      });
+      const data = await response.json() as ImageAssistResponse;
+      const suggestion = data?.suggestion;
+      if (
+        data?.available !== true ||
+        data?.draftOnly !== true ||
+        !suggestion ||
+        ![suggestion.productName, suggestion.suggestedCategory, suggestion.suggestedSubcategory, suggestion.unit]
+          .every((value) => typeof value === "string" && value.trim().length > 0)
+      ) {
+        throw new Error("Photo suggestions are unavailable right now.");
+      }
+
+      const result: AIDetectionResult = {
+        productName: suggestion.productName,
+        confidence: 0,
+        suggestedCategory: suggestion.suggestedCategory,
+        suggestedSubcategory: suggestion.suggestedSubcategory,
+        estimatedQuantity: "",
+        qualityGrade: "A",
+        suggestedPrice: 0,
+        unit: suggestion.unit,
       };
-      reader.readAsDataURL(file);
+      setCapturedImage(imageDataUrl);
+      setEditedDetection(result);
+      setStep("results");
+    } catch (error) {
+      const status = (error as { status?: number; message?: string })?.status
+        ?? Number((error as { message?: string })?.message?.match(/^(\d{3}):/)?.[1]);
+      setStep("capture");
+      setAnalysisError(status === 503
+        ? "Photo suggestions are unavailable right now. No listing details were inferred. You can create a listing manually or try again."
+        : error instanceof Error && !/^\d{3}:/.test(error.message)
+          ? error.message
+          : "Photo suggestions could not be loaded. No listing details were inferred. You can create a listing manually or try again.");
     }
   };
 
-  const startAnalysis = () => {
-    setStep("analyzing");
-    setAnalyzeProgress(0);
-    
-    const interval = setInterval(() => {
-      setAnalyzeProgress((prev) => {
-        if (prev >= 100) {
-          clearInterval(interval);
-          const result = mockDetect();
-          setDetection(result);
-          setEditedDetection(result);
-          setStep("results");
-          return 100;
-        }
-        return prev + 10;
-      });
-    }, 200);
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
+    const file = e.target.files?.[0];
+    if (file) {
+      setAnalysisError(null);
+      setCapturedImage(null);
+      setEditedDetection(null);
+      try {
+        const imageDataUrl = await compressPhotoForAssist(file);
+        setCapturedImage(imageDataUrl);
+        await startAnalysis(imageDataUrl);
+      } catch (error) {
+        setStep("capture");
+        setAnalysisError(error instanceof Error ? error.message : "This image could not be processed.");
+      } finally {
+        input.value = "";
+      }
+    }
   };
 
   const handleAccept = async () => {
-    if (!editedDetection || !capturedImage || isCreatingListing) return;
+    if (!editedDetection || !capturedImage || !canSubmit || isCreatingListing) return;
 
     setListingError(null);
     setIsCreatingListing(true);
@@ -121,6 +214,7 @@ export function PhotoSellFlow({ onComplete, onCancel, onManualListing, onViewLis
   const handleEdit = (field: keyof AIDetectionResult, value: string | number) => {
     if (editedDetection) {
       setEditedDetection({ ...editedDetection, [field]: value });
+      setReviewConfirmed(false);
     }
   };
 
@@ -145,7 +239,7 @@ export function PhotoSellFlow({ onComplete, onCancel, onManualListing, onViewLis
             <input
               type="file"
               ref={fileInputRef}
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp"
               capture="environment"
               className="hidden"
               onChange={handleFileChange}
@@ -158,6 +252,23 @@ export function PhotoSellFlow({ onComplete, onCancel, onManualListing, onViewLis
                 {t("photo_sell.take_photo_description")}
               </p>
             </div>
+
+            {capturedImage && analysisError && (
+              <div className="mb-5 w-full max-w-md space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4" role="alert">
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-800" />
+                  <p className="text-sm leading-relaxed text-amber-950">{analysisError}</p>
+                </div>
+                <Button variant="outline" className="w-full border-amber-900/20 bg-white" onClick={() => void startAnalysis(capturedImage)}>
+                  Try photo suggestions again
+                </Button>
+              </div>
+            )}
+            {!capturedImage && analysisError && (
+              <p className="mb-5 w-full max-w-md rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" role="alert">
+                {analysisError}
+              </p>
+            )}
 
             <motion.button
               whileHover={{ scale: 1.05 }}
@@ -196,16 +307,9 @@ export function PhotoSellFlow({ onComplete, onCancel, onManualListing, onViewLis
               </div>
             )}
             
-            <div className="flex items-center gap-2 mb-4">
+            <div className="flex items-center gap-2" role="status" aria-live="polite">
               <Sparkles className="h-5 w-5 text-primary animate-pulse" />
-              <span className="font-medium">{t("photo_sell.ai_analyzing")}</span>
-            </div>
-            
-            <div className="w-64">
-              <Progress value={analyzeProgress} className="h-2" />
-              <p className="text-center text-sm text-muted-foreground mt-2">
-                {t("photo_sell.percent_complete", { percent: analyzeProgress })}
-              </p>
+              <span className="font-medium">Checking the photo for a product suggestion…</span>
             </div>
           </motion.div>
         )}
@@ -221,27 +325,22 @@ export function PhotoSellFlow({ onComplete, onCancel, onManualListing, onViewLis
             <div className="flex gap-4 mb-6">
               {capturedImage && (
                 <div className="w-24 h-24 rounded-xl overflow-hidden flex-shrink-0">
-                  <img src={capturedImage} alt={`Captured image for ${detection?.productName || "product"}`} className="w-full h-full object-cover" />
+                  <img src={capturedImage} alt={`Uploaded image for ${editedDetection.productName || "product suggestion"}`} className="w-full h-full object-cover" />
                 </div>
               )}
               <div className="flex-1">
-                <div className="flex items-center gap-2 mb-2">
-                  <Badge className="bg-green-500">
-                    <Check className="h-4 w-4 mr-1" />
-                    {t("photo_sell.match_badge", { percent: detection?.confidence })}
-                  </Badge>
-                </div>
-                <h2 className="text-xl font-bold">{detection?.productName}</h2>
-                <p className="text-sm text-muted-foreground">
-                  {t("photo_sell.ai_detected_description", { productName: detection?.productName })}
-                </p>
+                <Badge variant="secondary" className="mb-2 border border-emerald-900/10 bg-[#f0f5ed] text-emerald-950">
+                  Image suggestion · review and edit
+                </Badge>
+                <h2 className="text-xl font-bold">{editedDetection.productName}</h2>
+                <p className="text-sm text-muted-foreground">This is a suggestion, not a verified identification.</p>
               </div>
             </div>
 
             <Card className="mb-4">
               <CardContent className="p-4 space-y-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">Category</span>
+                  <span className="text-muted-foreground">Category · confirm selection</span>
                   <Select
                     value={editedDetection.suggestedCategory}
                     onValueChange={(categoryId) => {
@@ -264,7 +363,7 @@ export function PhotoSellFlow({ onComplete, onCancel, onManualListing, onViewLis
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">Subcategory</span>
+                  <span className="text-muted-foreground">Subcategory · confirm selection</span>
                   <Select
                     value={editedDetection.suggestedSubcategory}
                     onValueChange={(value) => handleEdit("suggestedSubcategory", value)}
@@ -281,7 +380,7 @@ export function PhotoSellFlow({ onComplete, onCancel, onManualListing, onViewLis
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">{t("photo_sell.product_name")}</span>
+                  <span className="text-muted-foreground">Product name · seller edits</span>
                   <div className="flex items-center gap-2">
                     <Input
                       value={editedDetection.productName}
@@ -293,8 +392,12 @@ export function PhotoSellFlow({ onComplete, onCancel, onManualListing, onViewLis
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">{t("photo_sell.quantity")}</span>
+                  <span className="text-muted-foreground">Quantity · seller entered</span>
                   <Input
+                    type="number"
+                    min="1"
+                    step="1"
+                    placeholder="Enter amount"
                     value={editedDetection.estimatedQuantity}
                     onChange={(e) => handleEdit("estimatedQuantity", e.target.value)}
                     className="w-32 text-right"
@@ -303,54 +406,81 @@ export function PhotoSellFlow({ onComplete, onCancel, onManualListing, onViewLis
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">{t("photo_sell.quality_grade")}</span>
+                  <span className="text-muted-foreground">Quality · seller assessed</span>
                   <Select
-                    value={editedDetection.qualityGrade}
-                    onValueChange={(value) => handleEdit("qualityGrade", value)}
+                    value={qualityConfirmed ? editedDetection.qualityGrade : ""}
+                    onValueChange={(value) => {
+                      handleEdit("qualityGrade", value);
+                      setQualityConfirmed(true);
+                      setReviewConfirmed(false);
+                    }}
                   >
                     <SelectTrigger className="w-32" data-testid="select-quality">
-                      <SelectValue />
+                      <SelectValue placeholder="Choose grade" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="A">{t("photo_sell.grade_a")}</SelectItem>
-                      <SelectItem value="B">{t("photo_sell.grade_b")}</SelectItem>
-                      <SelectItem value="C">{t("photo_sell.grade_c")}</SelectItem>
+                      <SelectItem value="A">Grade A</SelectItem>
+                      <SelectItem value="B">Grade B</SelectItem>
+                      <SelectItem value="C">Grade C</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">{t("photo_sell.suggested_price")}</span>
+                  <span className="text-muted-foreground">Price · seller entered</span>
                   <div className="flex items-center gap-1">
-                    <span className="text-muted-foreground">₹</span>
+                    <span className="text-xs font-semibold text-muted-foreground">{currency}</span>
                     <Input
                       type="number"
-                      value={editedDetection.suggestedPrice}
-                      onChange={(e) => handleEdit("suggestedPrice", parseInt(e.target.value))}
+                      min="0.01"
+                      step="any"
+                      placeholder="0"
+                      value={editedDetection.suggestedPrice || ""}
+                      onChange={(e) => handleEdit("suggestedPrice", e.target.value === "" ? 0 : Number(e.target.value))}
                       className="w-24 text-right"
                       data-testid="input-price"
                     />
                     <span className="text-muted-foreground">/{editedDetection.unit}</span>
                   </div>
                 </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">Unit · seller confirms</span>
+                  <Input
+                    value={editedDetection.unit}
+                    onChange={(e) => handleEdit("unit", e.target.value)}
+                    className="w-32 text-right"
+                    data-testid="input-unit"
+                  />
+                </div>
               </CardContent>
             </Card>
 
             <div className="space-y-3">
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-emerald-900/10 bg-[#f7faf5] p-3 text-sm leading-relaxed text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={reviewConfirmed}
+                  onChange={(event) => setReviewConfirmed(event.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-emerald-800"
+                  data-testid="checkbox-confirm-listing-review"
+                />
+                <span>I reviewed and confirm these details. Create the listing only with this information.</span>
+              </label>
               {listingError && <p className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" data-testid="photo-sell-listing-error">{listingError}</p>}
-              <Button className="w-full gap-2" size="lg" onClick={handleAccept} disabled={isCreatingListing} data-testid="button-accept-list">
+              <Button className="w-full gap-2" size="lg" onClick={handleAccept} disabled={isCreatingListing || !canSubmit} data-testid="button-accept-list">
                 {isCreatingListing ? <Sparkles className="h-5 w-5 animate-pulse" /> : <Check className="h-5 w-5" />}
                 {t("photo_sell.accept_list")}
               </Button>
-              <Button variant="outline" className="w-full gap-2" size="lg" data-testid="button-start-auction">
-                <Megaphone className="h-5 w-5" />
-                {t("photo_sell.start_auction")}
-              </Button>
+              {!canSubmit && <p className="text-center text-xs text-muted-foreground">Enter a price and quantity, choose a quality grade, and confirm your review to continue.</p>}
               <Button
                 variant="ghost"
                 className="w-full"
                 onClick={() => {
                   setCapturedImage(null);
+                  setEditedDetection(null);
+                  setQualityConfirmed(false);
+                  setReviewConfirmed(false);
+                  setAnalysisError(null);
                   setStep("capture");
                 }}
                 data-testid="button-retake"
@@ -393,8 +523,10 @@ export function PhotoSellFlow({ onComplete, onCancel, onManualListing, onViewLis
               <Button
                 onClick={() => {
                   setCapturedImage(null);
-                  setDetection(null);
                   setEditedDetection(null);
+                  setQualityConfirmed(false);
+                  setReviewConfirmed(false);
+                  setAnalysisError(null);
                   setStep("capture");
                 }}
                 data-testid="button-list-another"

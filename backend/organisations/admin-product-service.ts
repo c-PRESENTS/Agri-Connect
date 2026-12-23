@@ -5,6 +5,7 @@ import type {
 } from "@shared/schema";
 import { productCompatibilityPublicationStatus, sellerPublicEligibilitySql } from "../catalog/product-visibility";
 import { pool } from "../config/db";
+import { invalidateProductCache } from "../repositories/commerce-repository";
 import { getAdminProductDetail } from "./admin-product-repository";
 import { isProductModerationTransitionAllowed } from "./admin-product-validation";
 
@@ -155,6 +156,7 @@ export async function submitSellerProduct(
     );
     await insertAudit(client, { userId: sellerId }, "seller.product_submitted", null, productId, { from: product.moderation_status, to: "pending_review" });
     await client.query("COMMIT");
+    invalidateProductCache();
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
@@ -218,6 +220,7 @@ export async function moderateProduct(
       reason,
     });
     await client.query("COMMIT");
+    invalidateProductCache();
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
@@ -254,6 +257,7 @@ export async function setProductPromotion(
     );
     await insertAudit(client, actor, `admin.product_${eventType}`, "products.feature", productId, { enabled: input.enabled });
     await client.query("COMMIT");
+    invalidateProductCache();
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;

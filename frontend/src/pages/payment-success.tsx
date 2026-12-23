@@ -80,7 +80,7 @@ export default function PaymentSuccessPage() {
                   {t("payment_success.order_number")} <span className="font-semibold text-foreground">{order.orderNumber}</span>
                 </p>
                 <p className="text-sm text-muted-foreground mb-6">
-                  {t("payment_success.total")} <span className="font-semibold text-foreground">{format(order.total, { includeCode: true })}</span>
+                  {t("payment_success.total")} <span className="font-semibold text-foreground">{format(order.total, { sourceCurrency: order.currency ?? "GBP", includeCode: true, conversionMode: "source" })}</span>
                 </p>
                 <div className="flex flex-col sm:flex-row gap-2 justify-center">
                   <Button

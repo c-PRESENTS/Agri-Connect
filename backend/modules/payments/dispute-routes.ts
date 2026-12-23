@@ -7,6 +7,7 @@ import { disputeService } from "../../payments/dispute-service";
 import { disputeRepository } from "../../repositories/dispute-repository";
 import { audit } from "../../audit";
 import { requireAdminPermission } from "../../organisations/access";
+import { getPlatformAdminAccess } from "../../organisations/repository";
 
 interface DisputeRouteDeps {
   getUserId(req: Request): string | undefined;
@@ -34,14 +35,12 @@ const resolutionSchema = z.object({
 });
 
 async function orderAccess(orderId: string, userId: string) {
-  const [order, user] = await Promise.all([
-    storage.getOrder(orderId),
-    authStorage.getUser(userId),
-  ]);
+  const order = await storage.getOrder(orderId);
   if (!order) return undefined;
   const seller = order.items.some((item) => item.farmerId === userId);
-  if (order.buyerId !== userId && !seller && user?.role !== "admin") return undefined;
-  return { order, user, seller };
+  const isOwner = order.buyerId !== userId && !seller && (await getPlatformAdminAccess(userId)).hasAccess;
+  if (order.buyerId !== userId && !seller && !isOwner) return undefined;
+  return { order, isOwner, seller };
 }
 
 export function registerDisputeRoutes(app: Express, deps: DisputeRouteDeps): void {
@@ -52,7 +51,7 @@ export function registerDisputeRoutes(app: Express, deps: DisputeRouteDeps): voi
     const allocations = await disputeRepository.listOrderAllocations(access.order.id);
     return res.json({
       allocations:
-        access.order.buyerId === userId || access.user?.role === "admin"
+        access.order.buyerId === userId || access.isOwner
           ? allocations
           : allocations.filter((allocation) => allocation.seller_id === userId),
     });
@@ -93,7 +92,7 @@ export function registerDisputeRoutes(app: Express, deps: DisputeRouteDeps): voi
     const access = await orderAccess(req.params.orderId, userId);
     if (!access) return res.status(404).json({ error: "Order not found" });
     const disputes = await disputeRepository.listForOrder(access.order.id);
-    if (access.order.buyerId === userId || access.user?.role === "admin") {
+    if (access.order.buyerId === userId || access.isOwner) {
       return res.json({ disputes });
     }
     const allocations = await disputeRepository.listOrderAllocations(access.order.id);

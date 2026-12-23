@@ -1,5 +1,5 @@
 import { lazy } from "react";
-import { Redirect, Route, Switch } from "wouter";
+import { Redirect, Route, Switch, useSearch } from "wouter";
 import { ProtectedRoute } from "@/components/protected-route";
 import { StudentAccessRoute } from "@/components/student-access-route";
 import { AdminAccessRoute } from "@/components/admin-access-route";
@@ -45,21 +45,40 @@ const MyProfilePage = lazy(() => import("@/pages/my-profile"));
 const MySitesPage = lazy(() => import("@/pages/my-sites"));
 const ProfileCompletionPage = lazy(() => import("@/pages/profile-completion"));
 const StudentHelpPointPage = lazy(() => import("@/pages/student-help-point"));
-const StudentLoginPage = lazy(() => import("@/pages/student-login"));
-const StudentVerifyEmailPage = lazy(() => import("@/pages/student-verify-email"));
-const StudentConfirmLoginPage = lazy(() => import("@/pages/student-confirm-login"));
 const FulfillmentPage = lazy(() => import("@/pages/fulfillment"));
-const MarketplacePage = lazy(() => import("@/pages/marketplace"));
 const RegionalOrganisationPage = lazy(() => import("@/pages/regional-organisation"));
+const OrganisationApplicationPage = lazy(() => import("@/pages/organisation-application"));
 const AdminUserDetailPage = lazy(() => import("@/pages/admin-user-detail"));
 const AdminVerificationDetailPage = lazy(() => import("@/pages/admin-verification-detail"));
 const AdminProductDetailPage = lazy(() => import("@/pages/admin-product-detail"));
 const AdminEmployeeDetailPage = lazy(() => import("@/pages/admin-employee-detail"));
 const AcceptInvitationPage = lazy(() => import("@/pages/accept-invitation"));
-const ResetPasswordPage = lazy(() => import("@/pages/reset-password"));
-const VerifyEmailPage = lazy(() => import("@/pages/verify-email"));
-const AdminSignInPage = lazy(() => import("@/pages/admin-sign-in"));
 const OrganisationControlCentrePage = lazy(() => import("@/pages/organization-control-centre"));
+const DietaryPage = lazy(() => import("@/pages/dietary"));
+
+let topRoutesPrefetched = false;
+export function prefetchTopRoutes() {
+  if (topRoutesPrefetched) return;
+  topRoutesPrefetched = true;
+  void import("@/pages/smart-map");
+  void import("@/pages/categories");
+  void import("@/pages/dietary");
+  void import("@/pages/cart");
+  void import("@/pages/login");
+}
+
+function SmartLoginAlias() {
+  const search = useSearch();
+  return <Redirect to={`/login${search ? `?${search}` : ""}`} />;
+}
+
+function OrganisationLoginAlias() {
+  const search = new URLSearchParams(useSearch());
+  if (!search.has("returnTo") && !search.has("next")) {
+    search.set("returnTo", "/admin/control-centre");
+  }
+  return <Redirect to={`/login?${search.toString()}`} />;
+}
 
 export function AppRoutes() {
   return (
@@ -73,9 +92,9 @@ export function AppRoutes() {
       <Route path="/auth/register" component={LoginPage} />
       <Route path="/seller/register" component={LoginPage} />
       <Route path="/accept-invitation" component={AcceptInvitationPage} />
-      <Route path="/reset-password" component={ResetPasswordPage} />
-      <Route path="/verify-email" component={VerifyEmailPage} />
-      <Route path="/admin/sign-in" component={AdminSignInPage} />
+      <Route path="/reset-password" component={LoginPage} />
+      <Route path="/verify-email" component={LoginPage} />
+      <Route path="/admin/sign-in" component={OrganisationLoginAlias} />
       <Route path="/dashboard">
         <ProtectedRoute><Dashboard /></ProtectedRoute>
       </Route>
@@ -99,16 +118,16 @@ export function AppRoutes() {
       </Route>
       <Route path="/my-sites" component={MySitesPage} />
       <Route path="/sites"><Redirect to="/my-sites" /></Route>
-      <Route path="/dietary"><Redirect to="/?category=dietary" /></Route>
+      <Route path="/dietary" component={DietaryPage} />
       <Route path="/profile-completion">
         <ProtectedRoute><ProfileCompletionPage /></ProtectedRoute>
       </Route>
       <Route path="/student-help-point">
         <StudentAccessRoute><StudentHelpPointPage /></StudentAccessRoute>
       </Route>
-      <Route path="/student/login" component={StudentLoginPage} />
-      <Route path="/student/verify-email" component={StudentVerifyEmailPage} />
-      <Route path="/student/confirm-login" component={StudentConfirmLoginPage} />
+      <Route path="/student/login" component={SmartLoginAlias} />
+      <Route path="/student/verify-email" component={SmartLoginAlias} />
+      <Route path="/student/confirm-login" component={SmartLoginAlias} />
       <Route path="/student/dashboard"><StudentAccessRoute><StudentHelpPointPage /></StudentAccessRoute></Route>
       <Route path="/student/resources"><StudentAccessRoute><StudentHelpPointPage /></StudentAccessRoute></Route>
       <Route path="/student/support"><StudentAccessRoute><StudentHelpPointPage /></StudentAccessRoute></Route>
@@ -272,6 +291,9 @@ export function AppRoutes() {
       <Route path="/admin/employees">
         <AdminAccessRoute permission="employees.view"><OrganisationControlCentrePage defaultSection="employees" /></AdminAccessRoute>
       </Route>
+      <Route path="/admin/organisation-users">
+        <AdminAccessRoute permission="employees.view"><OrganisationControlCentrePage defaultSection="organisation-users" /></AdminAccessRoute>
+      </Route>
       <Route path="/admin/roles">
         <AdminAccessRoute permission="employees.view"><OrganisationControlCentrePage defaultSection="employees" /></AdminAccessRoute>
       </Route>
@@ -280,6 +302,12 @@ export function AppRoutes() {
       </Route>
       <Route path="/regional-organisation">
         <ProtectedRoute><RegionalOrganisationPage /></ProtectedRoute>
+      </Route>
+      <Route path="/organisation/control-centre">
+        <ProtectedRoute><RegionalOrganisationPage /></ProtectedRoute>
+      </Route>
+      <Route path="/organisation/apply">
+        <ProtectedRoute><OrganisationApplicationPage /></ProtectedRoute>
       </Route>
       <Route path="/sellers/:id" component={SellerProfilePage} />
       <Route path="/sellers" component={SellerPage} />

@@ -40,9 +40,12 @@ export function registerAccountSecurityRoutes(app: Express, isAuthenticated: Req
   });
 
   app.post("/api/auth/invitations/accept", tokenLimiter, async (req, res) => {
+    if (!req.session.userId || req.session.authProvider !== "replit") {
+      return res.status(401).json({ error: "Sign in with Replit before accepting an invitation", code: "REPLIT_SIGN_IN_REQUIRED" });
+    }
     try {
       const input = acceptEmployeeInvitationSchema.parse(req.body);
-      return res.json({ membership: await acceptEmployeeInvitation(input.token, input.name, input.password) });
+      return res.json({ membership: await acceptEmployeeInvitation(input.token, req.session.userId) });
     } catch (error) { return errorResponse(error, res); }
   });
 

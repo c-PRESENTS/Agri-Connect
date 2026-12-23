@@ -21,6 +21,7 @@ export * from "./models/user-addresses";
 export * from "./models/seller-verification";
 export * from "./models/logistics-collaboration";
 export * from "./models/regional-marketplace";
+export * from "./models/service-activity";
 
 // Categories
 export interface Category {
@@ -208,7 +209,7 @@ export interface Product {
   name: string;
   description: string;
   price: number;
-  currency?: "GBP" | "INR";
+  currency?: string;
   unit: string;
   stock: number;
   categoryId: string;
@@ -222,6 +223,7 @@ export interface Product {
   farmerLocation: string;
   farmerLatitude: number;
   farmerLongitude: number;
+  farmerLocationType?: "business" | "farm" | "warehouse";
   distance?: number;
   images: string[];
   isOrganic: boolean;
@@ -263,7 +265,7 @@ export interface InsertProduct {
   name: string;
   description: string;
   price: number;
-  currency?: "GBP" | "INR";
+  currency?: string;
   unit: string;
   stock: number;
   categoryId: string;
@@ -323,6 +325,34 @@ export interface Order {
   buyerName?: string;
   buyerEmail?: string;
   items: OrderItem[];
+  /** Actual currency charged or collected for this order. */
+  currency?: string;
+  pricingSnapshot?: {
+    settlementCurrency: string;
+    rateBaseCurrency: string;
+    rateSource: string;
+    providerUpdatedAt?: string;
+    fetchedAt: string;
+    stale: boolean;
+    settlementMinorDigits?: number;
+  };
+  taxSnapshot?: {
+    status: string;
+    jurisdiction: string;
+    ruleVersion: string;
+    basis: string;
+    rate: number | null;
+    currency: string;
+    amountMinor: string;
+    responsibility: string;
+    sellerCountries: string[];
+    destinationCountry: string;
+    productCategories: string[];
+    transactionType: string;
+    effectiveFrom: string;
+    source: string;
+    calculatedAt: string;
+  };
   status: OrderStatus;
   statusHistory: OrderStatusHistory[];
   total: number;
@@ -369,6 +399,14 @@ export interface OrderItem {
   productImage?: string;
   quantity: number;
   price: number;
+  originalPrice?: number;
+  originalCurrency?: string;
+  settlementLineTotalMinor?: string;
+  appliedRate?: number;
+  rateSource?: string;
+  rateTimestamp?: string;
+  originalMinorDigits?: number;
+  settlementMinorDigits?: number;
   farmerId: string;
   farmerName: string;
 }
@@ -463,6 +501,7 @@ export const insertProductSchema = z.object({
   name: z.string().min(1).max(200),
   description: z.string().min(1).max(5000),
   price: z.number().nonnegative(),
+  currency: z.string().regex(/^[A-Za-z]{3}$/, "Use a three-letter ISO 4217 currency code.").transform((value) => value.toUpperCase()).optional(),
   unit: z.string().min(1).max(40),
   stock: z.number().int().nonnegative(),
   categoryId: z.string().min(1),
@@ -939,6 +978,8 @@ export interface ShipQuote {
   co2Kg: number;
   rating: number;
   notes?: string;
+  routeType?: "domestic" | "cross_border";
+  rateType?: "indicative";
   expiresAt: string;
 }
 

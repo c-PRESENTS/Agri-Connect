@@ -67,6 +67,7 @@ export function SellerPayoutSummary() {
               <p className="mt-1 font-bold">{format(Number(amount) / 100, {
                 sourceCurrency: currency,
                 includeCode: true,
+                conversionMode: "source",
               })}</p>
             </CardContent>
           </Card>
@@ -88,7 +89,7 @@ export function SellerPayoutSummary() {
                     <p className="mt-0.5 text-xs text-muted-foreground">
                       {format(
                         (Number(payout.seller_net_minor) - Number(payout.refunded_minor)) / 100,
-                        { sourceCurrency: payout.currency, includeCode: true },
+                        { sourceCurrency: payout.currency, includeCode: true, conversionMode: "source" },
                       )}
                       {payout.release_due_at
                         ? ` · release after ${new Date(payout.release_due_at).toLocaleString()}`

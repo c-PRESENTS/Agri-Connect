@@ -95,6 +95,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAdminAccess } from "@/hooks/use-admin-access";
 import { apiRequest } from "@/lib/queryClient";
 import { AdminForbiddenState } from "@/components/admin-access-state";
+import { AgriOrganisationMembers } from "@/components/agri-organisation-members";
 import { AgriAnalyticsDashboard } from "@/components/agri-analytics-dashboard";
 import { AgriRevenueDashboard } from "@/components/agri-revenue-dashboard";
 import { AgriSecurityCentre } from "@/components/agri-security-centre";
@@ -121,6 +122,7 @@ import { AgriBrandLogo, AgriControlCentreBadge } from "@/components/agri-brand-l
 import { AgriGlobalSearch } from "@/components/agri-global-search";
 import { AdminExportDialog } from "@/components/admin-export-dialog";
 import { AdminNotificationsSheet } from "@/components/admin-notifications-sheet";
+import { AdminServiceReadiness } from "@/components/admin-service-readiness";
 import { useToast } from "@/hooks/use-toast";
 
 type CurrentUser = { name?: string | null; email?: string | null; avatar?: string | null };
@@ -149,13 +151,13 @@ const adminHeaders = (): Record<string, string> => ({});
 
 export type AdminSection =
   | "overview" | "users" | "farmers" | "sellers" | "buyers" | "students" | "researchers"
-  | "service-providers" | "logistics-partners" | "organisations" | "employees" | "products"
+  | "service-providers" | "logistics-partners" | "organisations" | "organisation-users" | "employees" | "products"
   | "categories" | "verification" | "regions" | "opportunities" | "content" | "orders"
   | "logistics" | "analytics" | "revenue" | "data" | "security" | "audit" | "settings" | "global-operations";
 
 const adminSections = new Set<AdminSection>([
   "overview", "users", "farmers", "sellers", "buyers", "students", "researchers",
-  "service-providers", "logistics-partners", "organisations", "employees", "products",
+  "service-providers", "logistics-partners", "organisations", "organisation-users", "employees", "products",
   "categories", "verification", "regions", "opportunities", "content", "orders",
   "logistics", "analytics", "revenue", "data", "security", "audit", "settings", "global-operations",
 ]);
@@ -261,6 +263,7 @@ const navGroups: NavigationGroup[] = [
       { label: "Students", section: "students", icon: GraduationCap, permission: "partners.view" },
       { label: "Researchers", section: "researchers", icon: Gauge, permission: "partners.view" },
       { label: "Organisations", section: "organisations", icon: Building2, permission: "organisations.view" },
+      { label: "Organization Users", section: "organisation-users", route: "/admin/organisation-users", icon: UserPlus, permission: "employees.view", superAdminOnly: true },
       { label: "Service Providers", section: "service-providers", icon: Handshake, permission: "partners.view" },
       { label: "Logistics Partners", section: "logistics-partners", icon: Truck, permission: "partners.view" },
     ],
@@ -311,7 +314,7 @@ export default function OrganisationControlCentrePage({ defaultSection = "overvi
   const [section, setSection] = useState<AdminSection>(() => validAdminSection(defaultSection));
   const [search, setSearch] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
 
   useEffect(() => setSection(validAdminSection(defaultSection)), [defaultSection]);
 
@@ -321,7 +324,10 @@ export default function OrganisationControlCentrePage({ defaultSection = "overvi
     setMobileNavOpen(false);
   };
 
-  const superAdmin = Boolean(access.data?.organisation?.id === "agriconnect-platform" && access.data?.role?.isSuperAdmin);
+  const superAdmin = Boolean(
+    access.data?.organisation?.id === "agriconnect-platform" &&
+      (access.data?.role?.isSuperAdmin || access.data?.role?.code === "organisation_global_admin"),
+  );
   if (access.data && !superAdmin) return <AdminForbiddenState />;
 
   return (
@@ -331,6 +337,8 @@ export default function OrganisationControlCentrePage({ defaultSection = "overvi
         className={`fixed inset-y-0 left-0 z-40 bg-[#042f28] text-white shadow-2xl transition-all duration-200 ease-in-out lg:translate-x-0 border-r border-emerald-900/30 ${
           mobileNavOpen ? "translate-x-0" : "-translate-x-full"
         } ${sidebarCollapsed ? "w-[5rem]" : "w-[18.5rem]"}`}
+        onMouseEnter={() => setSidebarCollapsed(false)}
+        onMouseLeave={() => setSidebarCollapsed(true)}
       >
         <AdminSidebar
           section={section}
@@ -338,7 +346,7 @@ export default function OrganisationControlCentrePage({ defaultSection = "overvi
           superAdmin={superAdmin}
           collapsed={sidebarCollapsed}
           onNavigate={navigate}
-          onHome={() => navigate("overview")}
+          onHome={() => setLocation("/")}
           onClose={() => setMobileNavOpen(false)}
           onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
         />
@@ -363,7 +371,7 @@ export default function OrganisationControlCentrePage({ defaultSection = "overvi
           onOrganisationChange={organisations.setActiveOrganisation}
         />
         <main className="mx-auto max-w-[1680px] px-4 pb-10 pt-5 sm:px-5 lg:px-6">
-          {section === "overview" ? <OverviewDashboard onNavigate={navigate} /> : section === "analytics" ? <AgriAnalyticsDashboard onNavigate={navigate} /> : section === "revenue" ? <AgriRevenueDashboard onNavigate={navigate} /> : section === "security" ? <AgriSecurityCentre onNavigate={navigate} /> : section === "global-operations" ? <AgriGlobalOperations onNavigate={navigate} permissions={access.data?.permissions ?? []} /> : section === "users" ? <UsersManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "farmers" ? <AgriFarmersManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "sellers" ? <AgriSellersManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "buyers" ? <AgriBuyersManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "students" ? <AgriStudentsManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "researchers" ? <AgriResearchersManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "logistics-partners" ? <AgriLogisticsPartnersManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "verification" ? <AgriVerificationCentre permissions={access.data?.permissions ?? []} /> : section === "organisations" ? <AgriOrganisationsManagement permissions={access.data?.permissions ?? []} /> : section === "employees" ? <AgriEmployeesManagement permissions={access.data?.permissions ?? []} /> : section === "products" ? <AgriProductsManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "categories" ? <AgriCategoriesManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "regions" ? <AgriRegionsManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "content" ? <AgriContentManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "orders" ? <AgriOrdersManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "logistics" ? <AgriLogisticsManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "data" ? <AgriDataCentre permissions={access.data?.permissions ?? []} /> : section === "audit" ? <AgriAuditLogs permissions={access.data?.permissions ?? []} /> : section === "settings" ? <AgriPlatformSettings permissions={access.data?.permissions ?? []} /> : <ControlResourceSection section={section} permissions={access.data?.permissions ?? []} />}
+          {section === "overview" ? <OverviewDashboard onNavigate={navigate} showServiceReadiness={superAdmin} /> : section === "analytics" ? <AgriAnalyticsDashboard onNavigate={navigate} /> : section === "revenue" ? <AgriRevenueDashboard onNavigate={navigate} /> : section === "security" ? <AgriSecurityCentre onNavigate={navigate} /> : section === "global-operations" ? <AgriGlobalOperations permissions={access.data?.permissions ?? []} /> : section === "users" ? <UsersManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "farmers" ? <AgriFarmersManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "sellers" ? <AgriSellersManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "buyers" ? <AgriBuyersManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "students" ? <AgriStudentsManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "researchers" ? <AgriResearchersManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "logistics-partners" ? <AgriLogisticsPartnersManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "verification" ? <AgriVerificationCentre permissions={access.data?.permissions ?? []} /> : section === "organisations" ? <AgriOrganisationsManagement permissions={access.data?.permissions ?? []} /> : section === "organisation-users" ? <AgriOrganisationMembers /> : section === "employees" ? <AgriEmployeesManagement permissions={access.data?.permissions ?? []} /> : section === "products" ? <AgriProductsManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "categories" ? <AgriCategoriesManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "regions" ? <AgriRegionsManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "content" ? <AgriContentManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "orders" ? <AgriOrdersManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "logistics" ? <AgriLogisticsManagement initialSearch={search} permissions={access.data?.permissions ?? []} /> : section === "data" ? <AgriDataCentre permissions={access.data?.permissions ?? []} /> : section === "audit" ? <AgriAuditLogs permissions={access.data?.permissions ?? []} /> : section === "settings" ? <AgriPlatformSettings permissions={access.data?.permissions ?? []} /> : <ControlResourceSection section={section} permissions={access.data?.permissions ?? []} />}
         </main>
       </div>
     </div>
@@ -716,7 +724,7 @@ function AdminHeader({
   );
 }
 
-function OverviewDashboard({ onNavigate }: { onNavigate: (section: AdminSection) => void }) {
+function OverviewDashboard({ onNavigate, showServiceReadiness }: { onNavigate: (section: AdminSection) => void; showServiceReadiness: boolean }) {
   const { toast } = useToast();
   const [days, setDays] = useState("30");
   const [isExportOpen, setIsExportOpen] = useState(false);
@@ -774,6 +782,8 @@ function OverviewDashboard({ onNavigate }: { onNavigate: (section: AdminSection)
           </Button>
         </div>
       </div>
+
+      {showServiceReadiness && <AdminServiceReadiness />}
 
       {/* Interactive Top KPI Cards */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
@@ -1801,141 +1811,7 @@ function OrganisationApplications({ permissions }: { permissions: string[] }) {
   const { data, isLoading, isError, refetch } = useQuery<{ applications: OrganisationApplication[] }>({ queryKey: [endpoint] });
   const review = useMutation({ mutationFn: ({ id, status }: { id: string; status: "approved" | "rejected" | "documents_required" }) => apiRequest("POST", `/api/admin/organisations/applications/${id}/review`, { status, reason: reason.trim() }), onSuccess: () => { setSelected(null); setReason(""); queryClient.invalidateQueries({ queryKey: [endpoint] }); queryClient.invalidateQueries({ queryKey: ["/api/admin/organisations"] }); } });
   const canReview = permissions.includes("organisations.review"); const canApprove = canReview && permissions.includes("organisations.approve");
-  return (
-    <div className="space-y-5">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div>
-          <p className="text-xs font-black uppercase tracking-[.18em] text-emerald-700">Organisation</p>
-          <h1 className="mt-1 text-2xl font-black sm:text-3xl">Organisation applications</h1>
-          <p className="mt-1 text-sm text-slate-500">Review submitted owner applications using the audited server workflow.</p>
-        </div>
-        <Button asChild className="h-11 px-5 rounded-xl bg-[#183f35] hover:bg-[#123129] font-bold text-white shadow-xs">
-          <a href="/regional-organisation">Start application</a>
-        </Button>
-      </div>
-      <Card className="overflow-hidden rounded-2xl border-slate-200 bg-white shadow-sm">
-        <CardContent className="p-0">
-          {isLoading ? (
-            <TableSkeleton />
-          ) : isError ? (
-            <ErrorState message="Unable to load organisation applications." onRetry={() => refetch()} />
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[650px] text-left text-xs">
-                <thead className="bg-slate-50 text-[10px] uppercase font-black text-slate-400">
-                  <tr>
-                    <th className="p-4">Organisation</th>
-                    <th className="p-4">Official email</th>
-                    <th className="p-4">Submitted</th>
-                    <th className="p-4">Status</th>
-                    <th className="p-4 text-right">Review</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(data?.applications ?? []).map((item) => (
-                    <tr key={item.id} className="border-t hover:bg-slate-50/60 transition-colors">
-                      <td className="p-4 font-bold text-slate-900">{item.organisationName || item.id}</td>
-                      <td className="p-4 text-slate-600">{item.officialEmail || "—"}</td>
-                      <td className="p-4 font-medium text-slate-500">{formatDate(item.submittedAt || item.createdAt)}</td>
-                      <td className="p-4">
-                        <Badge variant="outline" className="capitalize font-bold text-xs">
-                          {item.status.replaceAll("_", " ")}
-                        </Badge>
-                      </td>
-                      <td className="p-4 text-right">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-9 px-3 rounded-xl text-xs font-bold"
-                          disabled={!canReview || !["pending_review", "documents_required"].includes(item.status)}
-                          onClick={() => setSelected(item.id)}
-                        >
-                          Review
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {!isLoading && !isError && !data?.applications?.length && (
-            <EmptyState icon={Boxes} message="No organisation applications are available." />
-          )}
-        </CardContent>
-      </Card>
-
-      <Sheet open={Boolean(selected)} onOpenChange={(open) => !open && setSelected(null)}>
-        <SheetContent side="right" className="w-full overflow-y-auto bg-slate-50 sm:max-w-2xl p-0" hideCloseButton>
-          <div className="bg-[#053f36] p-6 sm:p-7 text-white shadow-md">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h2 className="text-xl sm:text-2xl font-black tracking-tight">Review Application Dossier</h2>
-                <p className="mt-1.5 text-xs sm:text-sm font-medium text-white/80">
-                  A decision reason of at least 3 characters is recorded in the audit trail.
-                </p>
-              </div>
-              <button
-                onClick={() => setSelected(null)}
-                aria-label="Close review drawer"
-                className="h-10 w-10 rounded-xl flex items-center justify-center bg-white/10 hover:bg-white/20 text-white transition-all cursor-pointer shrink-0 active:scale-95"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-          </div>
-
-          <div className="p-6 sm:p-7 space-y-6">
-            <div className="space-y-2">
-              <label className="block text-xs sm:text-sm font-black uppercase tracking-wider text-slate-700">
-                Decision rationale & audit note *
-              </label>
-              <textarea
-                value={reason}
-                onChange={(event) => setReason(event.target.value)}
-                minLength={3}
-                maxLength={1000}
-                className="min-h-32 w-full rounded-xl border border-slate-300 bg-white p-3.5 text-sm font-medium outline-none focus:border-[#078c52] focus:ring-1 focus:ring-[#078c52]"
-                placeholder="Detail reason for this operational decision (minimum 3 characters)..."
-              />
-            </div>
-
-            {review.isError && (
-              <p className="rounded-xl bg-rose-50 p-4 text-xs sm:text-sm font-bold text-rose-700 border border-rose-200">
-                The review could not be saved. Please re-check permissions and try again.
-              </p>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-              <Button
-                disabled={!canApprove || reason.trim().length < 3 || review.isPending}
-                onClick={() => selected && review.mutate({ id: selected, status: "approved" })}
-                className="h-12 sm:h-13 rounded-xl bg-[#053f36] text-sm sm:text-base font-black text-white hover:bg-[#075347] active:scale-[0.98] transition-all shadow-xs cursor-pointer"
-              >
-                <CheckCircle2 className="mr-2 h-5 w-5 text-lime-300" /> Approve Application
-              </Button>
-              <Button
-                disabled={!canReview || reason.trim().length < 3 || review.isPending}
-                variant="outline"
-                className="h-12 sm:h-13 rounded-xl border-rose-300 text-rose-700 bg-rose-50 hover:bg-rose-100 text-sm sm:text-base font-black active:scale-[0.98] transition-all shadow-xs cursor-pointer"
-                onClick={() => selected && review.mutate({ id: selected, status: "rejected" })}
-              >
-                <XCircle className="mr-2 h-5 w-5" /> Reject Application
-              </Button>
-              <Button
-                disabled={!canReview || reason.trim().length < 3 || review.isPending}
-                variant="outline"
-                className="sm:col-span-2 h-12 sm:h-13 rounded-xl border-amber-300 text-amber-800 bg-amber-50 hover:bg-amber-100 text-sm sm:text-base font-black active:scale-[0.98] transition-all shadow-xs cursor-pointer"
-                onClick={() => selected && review.mutate({ id: selected, status: "documents_required" })}
-              >
-                <FileCheck2 className="mr-2 h-5 w-5 text-amber-600" /> Request Documents
-              </Button>
-            </div>
-          </div>
-        </SheetContent>
-      </Sheet>
-    </div>
-  );
+  return <div className="space-y-5"><div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end"><div><p className="text-xs font-black uppercase tracking-[.18em] text-emerald-700">Organisation</p><h1 className="mt-1 text-2xl font-black sm:text-3xl">Organisation applications</h1><p className="mt-1 text-sm text-slate-500">Review submitted owner applications using the audited server workflow.</p></div><Button asChild className="bg-[#183f35]"><a href="/organisation/apply">Start application</a></Button></div><Card className="overflow-hidden rounded-2xl border-slate-200 bg-white shadow-sm"><CardContent className="p-0">{isLoading ? <TableSkeleton /> : isError ? <ErrorState message="Unable to load organisation applications." onRetry={() => refetch()} /> : <div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left text-xs"><thead className="bg-slate-50 text-[10px] uppercase text-slate-400"><tr><th className="p-4">Organisation</th><th className="p-4">Official email</th><th className="p-4">Submitted</th><th className="p-4">Status</th><th className="p-4 text-right">Review</th></tr></thead><tbody>{(data?.applications ?? []).map((item) => <tr key={item.id} className="border-t"><td className="p-4 font-bold">{item.organisationName || item.id}</td><td className="p-4 text-slate-600">{item.officialEmail || "—"}</td><td className="p-4">{formatDate(item.submittedAt || item.createdAt)}</td><td className="p-4 capitalize">{item.status.replaceAll("_", " ")}</td><td className="p-4 text-right"><Button size="sm" variant="outline" disabled={!canReview || !["pending_review", "documents_required"].includes(item.status)} onClick={() => setSelected(item.id)}>Review</Button></td></tr>)}</tbody></table></div>}{!isLoading && !isError && !(data?.applications?.length) && <EmptyState icon={Boxes} message="No organisation applications are available." />}</CardContent></Card><Sheet open={Boolean(selected)} onOpenChange={(open) => !open && setSelected(null)}><SheetContent><SheetHeader><SheetTitle>Review application</SheetTitle><SheetDescription>A reason of at least three characters is required and recorded in the audit trail.</SheetDescription></SheetHeader><textarea value={reason} onChange={(event) => setReason(event.target.value)} minLength={3} maxLength={1000} className="mt-5 min-h-28 w-full rounded-xl border p-3 text-sm" placeholder="Reason for this decision" /><div className="mt-4 grid gap-2"><Button disabled={!canApprove || reason.trim().length < 3 || review.isPending} onClick={() => selected && review.mutate({ id: selected, status: "approved" })}>Approve</Button><Button disabled={!canReview || reason.trim().length < 3 || review.isPending} variant="outline" onClick={() => selected && review.mutate({ id: selected, status: "documents_required" })}>Request documents</Button><Button disabled={!canReview || reason.trim().length < 3 || review.isPending} variant="outline" className="text-rose-700" onClick={() => selected && review.mutate({ id: selected, status: "rejected" })}>Reject</Button>{review.isError && <p className="text-xs text-rose-700">The review could not be saved.</p>}</div></SheetContent></Sheet></div>;
 }
 
 function EmployeesManagement({ permissions }: { permissions: string[] }) {

@@ -11,7 +11,7 @@
     "check": "tsc",
     "qa:links": "node scripts/qa-static-links.mjs",
     "qa:foundation": "playwright test tests/e2e/security-accessibility.foundation.spec.ts",
-    "qa:organisation": "playwright test tests/e2e/organisation-rbac-foundation.spec.ts tests/e2e/admin-portal-phase-2.spec.ts tests/e2e/admin-user-verification-phase-3.spec.ts tests/e2e/product-moderation-phase-4.spec.ts tests/e2e/category-management-phase-5.spec.ts tests/e2e/employee-security-phase-6.spec.ts tests/e2e/organisation-control-centre.spec.ts",
+    "qa:organisation": "playwright test tests/e2e/organisation-rbac-foundation.spec.ts tests/e2e/organisation-membership-management.spec.ts tests/e2e/admin-portal-phase-2.spec.ts tests/e2e/admin-user-verification-phase-3.spec.ts tests/e2e/product-moderation-phase-4.spec.ts tests/e2e/category-management-phase-5.spec.ts tests/e2e/employee-security-phase-6.spec.ts tests/e2e/organisation-control-centre.spec.ts",
     "qa:payments": "playwright test tests/e2e/payment-api.spec.ts",
     "qa:marketplace": "playwright test tests/e2e/marketplace-workflows.spec.ts",
     "qa:student": "playwright test tests/e2e/student-help-point.spec.ts",
@@ -58,10 +58,12 @@
     "@radix-ui/react-toggle": "^1.1.18",
     "@radix-ui/react-toggle-group": "^1.1.19",
     "@radix-ui/react-tooltip": "^1.2.16",
+    "@replit/connectors-sdk": "^0.9.0",
     "@simplewebauthn/browser": "^13.3.0",
     "@simplewebauthn/server": "^13.3.2",
     "@tanstack/react-query": "^5.102.3",
     "@types/bcryptjs": "^2.4.6",
+    "@types/compression": "^1.8.1",
     "@types/leaflet": "^1.9.22",
     "@types/node": "^20.19.27",
     "@types/qrcode": "^1.5.6",
@@ -70,6 +72,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
+    "compression": "^1.8.2",
     "connect-pg-simple": "^10.0.0",
     "country-flag-icons": "^1.6.20",
     "country-list": "^2.4.1",
@@ -83,7 +86,7 @@
     "framer-motion": "^11.18.2",
     "google-auth-library": "^10.9.1",
     "helmet": "^8.3.0",
-    "i18next": "^25.10.10",
+    "i18next": "^26.7.2",
     "i18next-browser-languagedetector": "^8.2.1",
     "input-otp": "^1.5.0",
     "leaflet": "^1.9.4",
@@ -91,6 +94,7 @@
     "memorystore": "^1.6.8",
     "next-themes": "^0.4.6",
     "openai": "^6.49.0",
+    "openid-client": "^6.8.7",
     "p-limit": "^7.3.1",
     "p-retry": "^7.1.1",
     "pg": "^8.23.0",
@@ -111,9 +115,9 @@
     "tw-animate-css": "^1.4.0",
     "vaul": "^1.1.2",
     "wouter": "^3.10.0",
-    "ws": "^8.21.3",
-    "zod": "^3.25.76",
-    "zod-validation-error": "^3.5.4"
+    "ws": "^8.23.4",
+    "zod": "^4.6.7",
+    "zod-validation-error": "^5.0.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.62.1",
@@ -133,11 +137,17 @@
     "tailwindcss": "^3.4.19",
     "tsx": "^4.23.12",
     "typescript": "^5.6.3",
-    "vite": "^7.3.6"
+    "vite": "^7.3.8"
   },
   "overrides": {
-    "ip-address": "10.3.1",
+    "body-parser": "1.20.9",
+    "ip-address": "10.7.7",
     "nanoid": "3.3.18",
+    "postcss-selector-parser": "6.1.6",
+    "proxy-addr": "2.0.8",
+    "qs": "6.17.2",
+    "semver": "6.3.2",
+    "source-map-js": "1.3.0",
     "drizzle-kit": {
       "@esbuild-kit/esm-loader": "npm:tsx@^4.20.4"
     }
