@@ -383,7 +383,7 @@ export function AIChatAssistant() {
       </AnimatePresence>
 
       <motion.div
-        className="fixed bottom-[124px] right-3 z-[9999] md:bottom-[60px] md:right-4"
+        className="fixed bottom-[76px] right-3 z-[9999] md:bottom-3 md:right-4"
         whileHover={{ scale: 1.05 }}
         whileTap={{ scale: 0.95 }}
       >
